@@ -1,0 +1,10 @@
+.build/
+build/
+dist/
+Payload/
+screenshots/
+*.xcodeproj/
+*.xcresult/
+FieldAtlas-library*.json
+*.backup.json
+.DS_Store

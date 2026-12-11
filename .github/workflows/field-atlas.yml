@@ -1,0 +1,91 @@
+name: Build Field Atlas IPA
+on:
+  push:
+    branches: [main, codex/field-atlas-reference]
+    paths:
+      - 'FieldAtlas/**'
+      - '.github/workflows/field-atlas.yml'
+  pull_request:
+    paths:
+      - 'FieldAtlas/**'
+      - '.github/workflows/field-atlas.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: FieldAtlas
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test conversions and archive integrity
+        run: swift test
+      - name: Generate Xcode project
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Build unsigned iPhone app
+        run: |
+          set -o pipefail
+          xcodebuild -project FieldAtlas.xcodeproj -scheme FieldAtlas -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' ARCHS=arm64 build | tee iphone-build.log
+      - name: Package IPA and sources
+        run: |
+          mkdir -p Payload dist
+          ditto build/Build/Products/Release-iphoneos/FieldAtlas.app Payload/FieldAtlas.app
+          test -f Payload/FieldAtlas.app/FieldAtlas
+          ditto -c -k --keepParent Payload dist/FieldAtlas.ipa
+          unzip -t dist/FieldAtlas.ipa
+          git -C .. archive HEAD FieldAtlas .github/workflows/field-atlas.yml -o FieldAtlas/dist/FieldAtlas-source.zip
+      - name: Upload iPhone IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: FieldAtlas-IPA
+          path: FieldAtlas/dist/FieldAtlas.ipa
+          if-no-files-found: error
+          retention-days: 30
+      - name: Select iPhone simulator
+        id: simulator
+        run: |
+          DEVICE_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); devices=[v for group in d["devices"].values() for v in group if v["name"].startswith("iPhone")]; print(next((v["udid"] for v in devices if "Pro" in v["name"]), devices[0]["udid"]))')
+          echo "id=$DEVICE_ID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$DEVICE_ID" || true
+          xcrun simctl bootstatus "$DEVICE_ID" -b
+      - name: Build simulator app
+        run: |
+          set -o pipefail
+          xcodebuild -project FieldAtlas.xcodeproj -scheme FieldAtlas -configuration Debug -sdk iphonesimulator -destination 'id=${{ steps.simulator.outputs.id }}' -derivedDataPath build-simulator CODE_SIGNING_ALLOWED=NO build | tee simulator-build.log
+      - name: Capture interface screenshots
+        run: bash ci/snapshots.sh '${{ steps.simulator.outputs.id }}' build-simulator/Build/Products/Debug-iphonesimulator/FieldAtlas.app
+      - name: Run interface tests
+        run: |
+          set -o pipefail
+          xcodebuild test -project FieldAtlas.xcodeproj -scheme FieldAtlas -configuration Debug -destination 'id=${{ steps.simulator.outputs.id }}' -derivedDataPath build-simulator -resultBundlePath ui-results.xcresult -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO | tee ui-tests.log
+      - name: Upload source project
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FieldAtlas-Source
+          path: FieldAtlas/dist/FieldAtlas-source.zip
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Upload interface previews
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FieldAtlas-Screenshots
+          path: FieldAtlas/screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Upload validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FieldAtlas-Validation
+          path: |
+            FieldAtlas/*.log
+            FieldAtlas/ui-results.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
