@@ -3,6 +3,14 @@ import UIKit
 // Synthetic validation fixtures. These are not identity documents and contain no personal data.
 @MainActor
 enum DemoScans {
+    static func markSnapshotReady(screen: String) {
+        // Independent of the home view's task: PDF navigation can dismiss that view.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            let ready = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("SnapshotReady")
+            try? screen.write(to: ready, atomically: true, encoding: .utf8)
+        }
+    }
     static func card(back: Bool) -> UIImage {
         let size = CGSize(width: 856, height: 540)
         let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true

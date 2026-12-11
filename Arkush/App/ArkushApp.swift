@@ -95,9 +95,11 @@ struct ScanHome: View {
             .task {
                 guard !prepared else { return }; prepared = true
                 if ProcessInfo.processInfo.arguments.contains("--snapshot") {
-                    do { try DemoScans.seed(library: library) } catch { library.error = error.localizedDescription }
+                    do { try DemoScans.seed(library: library) } catch { library.error = error.localizedDescription; return }
                     let args = ProcessInfo.processInfo.arguments
+                    var screen = "home"
                     if let i = args.firstIndex(of: "--screen"), args.indices.contains(i + 1) {
+                        screen = args[i + 1]
                         switch args[i + 1] {
                         case "card": start(.card, sample: true)
                         case "document": start(.document, sample: true)
@@ -108,6 +110,7 @@ struct ScanHome: View {
                         default: break
                         }
                     }
+                    DemoScans.markSnapshotReady(screen: screen)
                 }
             }
     }

@@ -66,7 +66,7 @@ struct ToneAdjustments: Equatable, Hashable {
     var highlights = 0.0
     var shadows = 0.0
     static let identity = ToneAdjustments()
-    static let reducedGlare = ToneAdjustments(exposure: -0.35, brightness: -0.02, contrast: 1.05, highlights: 0.8, shadows: 0.12)
+    static let reducedGlare = ToneAdjustments(exposure: -0.25, highlights: 0.8, shadows: 0.12)
     var normalized: ToneAdjustments {
         func clamp(_ value: Double, _ range: ClosedRange<Double>, fallback: Double) -> Double {
             value.isFinite ? min(range.upperBound, max(range.lowerBound, value)) : fallback
