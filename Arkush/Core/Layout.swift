@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 enum CardArrangement: String, Codable, CaseIterable, Identifiable {
     case vertical, horizontal

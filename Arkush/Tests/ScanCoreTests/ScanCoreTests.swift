@@ -1,4 +1,5 @@
 import XCTest
+import CoreGraphics
 @testable import ScanCore
 
 final class ScanCoreTests: XCTestCase {
