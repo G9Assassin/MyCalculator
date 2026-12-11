@@ -1,17 +1,17 @@
 name: Build Arkush Scanner IPA
 on:
   push:
-    branches: [main, codex/arkush-scanner]
+    branches: [main, codex/arkush-scanner, codex/arkush-scanner-intel]
     paths: ['Arkush/**', '.github/workflows/arkush.yml']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 40
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     defaults:
       run:
         working-directory: Arkush
