@@ -7,7 +7,7 @@ xcrun simctl install "$DEVICE_ID" "$APP_PATH"
 xcrun simctl status_bar "$DEVICE_ID" override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState charged --batteryLevel 100
 # Allow first-boot system banners to clear before capturing previews.
 sleep 12
-for screen in home card pdf document; do
+for screen in home card pdf document home card; do
   xcrun simctl terminate "$DEVICE_ID" com.personal.arkush.scanner 2>/dev/null || true
   xcrun simctl launch "$DEVICE_ID" com.personal.arkush.scanner --snapshot --screen "$screen"
   sleep 6

@@ -15,11 +15,11 @@ struct DraftPage: Identifiable {
     var url: URL
     var turns = 0
     var filter: ScanFilter = .original
-    func image(limit: Int = 2200) -> UIImage? {
+    func image(limit: Int = 2200, applyFilter: Bool = true) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
                    kCGImageSourceThumbnailMaxPixelSize: limit, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { return nil }
-        return ImageProcessing.render(UIImage(cgImage: cg), turns: turns, filter: filter)
+        return ImageProcessing.render(UIImage(cgImage: cg), turns: turns, filter: applyFilter ? filter : .original)
     }
 }
 enum ImageProcessing {
@@ -92,9 +92,9 @@ final class ScanDraft: ObservableObject, Identifiable {
                          attributes: [.protectionKey: FileProtectionType.complete])
     }
     func add(_ images: [UIImage], replacing index: Int? = nil) throws {
-        let count = replacing == nil ? pages.count + images.count : pages.count
+        let count = index == nil ? pages.count + images.count : pages.count
         guard count <= (mode == .card ? 2 : ScanLimits.pages) else { throw ScanFailure.message(mode == .card ? "Для картки потрібні дві сторони." : "В одному документі може бути до 20 сторінок.") }
-        if replacing != nil, images.count != 1 { throw ScanFailure.message("Для однієї сторони залиште один знімок у вікні сканера.") }
+        if index != nil, images.count != 1 { throw ScanFailure.message("Для однієї сторони залиште один знімок у вікні сканера.") }
         var added: [DraftPage] = []
         for image in images {
             let id = UUID(), url = folder.appendingPathComponent(UUID().uuidString + ".jpg")
@@ -108,7 +108,7 @@ final class ScanDraft: ObservableObject, Identifiable {
         guard pages.indices.contains(index), let data = ImageProcessing.normalize(image).jpegData(compressionQuality: 0.94) else { throw ScanFailure.message("Не вдалося зберегти обрізання.") }
         let url = folder.appendingPathComponent(UUID().uuidString + ".jpg")
         try data.write(to: url, options: [.atomic, .completeFileProtection]); pages[index].url = url
-        pages[index].turns = 0; pages[index].filter = .original
+        pages[index].turns = 0
         objectWillChange.send()
     }
     func cleanup() { try? FileManager.default.removeItem(at: folder) }

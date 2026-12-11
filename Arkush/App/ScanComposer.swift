@@ -231,7 +231,7 @@ struct PageEditor: View {
                 }.pickerStyle(.segmented)
                 HStack(spacing: 35) {
                     Button { draft.pages[index].turns += 1 } label: { Label("Повернути", systemImage: "rotate.right") }
-                    Button { if let image = draft.pages[index].image(limit: 2600) { crop = CropRequest(image: image) } } label: { Label("Обрізати", systemImage: "crop") }
+                    Button { if let image = draft.pages[index].image(limit: 2600, applyFilter: false) { crop = CropRequest(image: image) } } label: { Label("Обрізати", systemImage: "crop") }
                 }.font(.subheadline).padding(.vertical, 15)
             }
         }.padding(20).scanPage().navigationTitle("Сторінка").navigationBarTitleDisplayMode(.inline)
