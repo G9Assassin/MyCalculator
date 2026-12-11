@@ -1,0 +1,11 @@
+.build/
+build*/
+dist/
+Payload/
+screenshots/
+validation-pdfs/
+*.xcodeproj/
+*.xcresult/
+*.log
+__pycache__/
+.DS_Store

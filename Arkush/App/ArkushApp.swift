@@ -1,0 +1,141 @@
+import SwiftUI
+
+@main
+struct ArkushApp: App {
+    @StateObject private var library = ScanLibrary(snapshot: ProcessInfo.processInfo.arguments.contains("--snapshot") || ProcessInfo.processInfo.arguments.contains("--uitest"))
+    var body: some Scene {
+        WindowGroup {
+            NavigationStack { ScanHome() }.environmentObject(library).tint(ScanTheme.blue)
+                .foregroundStyle(ScanTheme.ink).preferredColorScheme(.light)
+                .alert("Потрібна увага", isPresented: Binding(get: { library.error != nil }, set: { if !$0 { library.error = nil } })) {
+                    Button("Зрозуміло", role: .cancel) { library.error = nil }
+                } message: { Text(library.error ?? "") }
+        }
+    }
+}
+
+struct ScanHome: View {
+    @EnvironmentObject private var library: ScanLibrary
+    @State private var draft: ScanDraft?
+    @State private var lastDraft: ScanDraft?
+    @State private var pendingScan: SavedScan?
+    @State private var selected: SavedScan?
+    @State private var search = ""
+    @State private var prepared = false
+    private var filtered: [SavedScan] { library.scans.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) } }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 9) {
+                        ScanEyebrow(title: "Ваш кишеньковий сканер")
+                        Text("Папери —\nу порядок.").font(.system(size: 37, weight: .semibold, design: .rounded)).tracking(-1.3)
+                    }
+                    Spacer()
+                    Image(systemName: "doc.viewfinder").font(.system(size: 29, weight: .light)).foregroundStyle(ScanTheme.blue)
+                        .frame(width: 64, height: 72).background(.white, in: RoundedRectangle(cornerRadius: 21)).rotationEffect(.degrees(7)).padding(.top, 22)
+                }.padding(.top, 9)
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack {
+                        Image(systemName: "viewfinder").font(.title).foregroundStyle(ScanTheme.blue)
+                        Spacer()
+                        Text("PDF · A4").font(.caption.monospaced().weight(.medium)).foregroundStyle(ScanTheme.muted)
+                    }
+                    Text("Сканувати документ").font(.title2.weight(.semibold))
+                    Text("Один аркуш або цілий пакет —\nу готовий PDF.").font(.subheadline).foregroundStyle(ScanTheme.muted).lineSpacing(3)
+                    ScanButton(title: "Новий скан", icon: "camera") { start(.document) }.accessibilityIdentifier("new-document")
+                }.paperCard(23)
+                Button { start(.card) } label: {
+                    HStack(spacing: 18) {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 7).fill(.white.opacity(0.65)).frame(width: 57, height: 36).rotationEffect(.degrees(-13)).offset(x: -6, y: -8)
+                            RoundedRectangle(cornerRadius: 7).fill(.white).frame(width: 57, height: 36).overlay(Image(systemName: "person.text.rectangle").foregroundStyle(ScanTheme.ink)).offset(x: 3, y: 9)
+                        }.frame(width: 65, height: 65)
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text("Дві сторони. Один A4.").font(.subheadline.weight(.semibold))
+                            Text("ID-картка або посвідчення водія").font(.caption).foregroundStyle(ScanTheme.muted)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right").font(.subheadline)
+                    }.padding(21).background(ScanTheme.peach, in: RoundedRectangle(cornerRadius: 24))
+                }.buttonStyle(.plain).accessibilityIdentifier("new-card")
+                HStack { Text("Мої документи").font(.title3.weight(.semibold)); Spacer(); Text("\(library.scans.count)").font(.caption.monospaced()).foregroundStyle(ScanTheme.muted) }
+                if library.scans.isEmpty { EmptyScans() }
+                else if filtered.isEmpty { Text("Нічого не знайдено.").foregroundStyle(ScanTheme.muted).padding(.vertical) }
+                else {
+                    LazyVStack(spacing: 12) { ForEach(filtered) { scan in
+                        Button { selected = scan } label: { savedRow(scan) }.buttonStyle(.plain)
+                    } }
+                }
+                HStack(spacing: 7) { Image(systemName: "iphone"); Text("Обробка й бібліотека — на цьому iPhone") }
+                    .font(.caption2).foregroundStyle(ScanTheme.muted).frame(maxWidth: .infinity).padding(.vertical, 7)
+            }.padding(20).frame(maxWidth: 650).frame(maxWidth: .infinity)
+        }.scanPage().navigationTitle("Аркуш").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { NavigationLink { AboutScanView() } label: { Image(systemName: "info.circle") } } }
+            .searchable(text: $search, prompt: "Знайти документ")
+            .sheet(item: $draft, onDismiss: {
+                lastDraft?.cleanup(); lastDraft = nil
+                if let scan = pendingScan { selected = scan; pendingScan = nil }
+            }) { draft in NavigationStack { ScanComposer(draft: draft) { scan in pendingScan = scan; self.draft = nil } } }
+            .navigationDestination(item: $selected) { scan in SavedScanView(scanID: scan.id) }
+            .task {
+                guard !prepared else { return }; prepared = true
+                if ProcessInfo.processInfo.arguments.contains("--snapshot") {
+                    do { try DemoScans.seed(library: library) } catch { library.error = error.localizedDescription }
+                    let args = ProcessInfo.processInfo.arguments
+                    if let i = args.firstIndex(of: "--screen"), args.indices.contains(i + 1) {
+                        switch args[i + 1] {
+                        case "card": start(.card, sample: true)
+                        case "document": start(.document, sample: true)
+                        case "pdf": selected = library.scans.first { $0.mode == .card }
+                        default: break
+                        }
+                    }
+                }
+            }
+    }
+    private func start(_ mode: ScanMode, sample: Bool = false) {
+        let created = ScanDraft(mode: mode)
+        if sample {
+            try? created.add(mode == .card ? [DemoScans.card(back: false), DemoScans.card(back: true)] : [DemoScans.document(number: 1), DemoScans.document(number: 2)])
+            created.title = mode == .card ? "Картка · зразок" : "Документ · зразок"
+        }
+        lastDraft = created; draft = created
+    }
+    private func savedRow(_ scan: SavedScan) -> some View {
+        HStack(spacing: 16) {
+            SavedThumbnail(url: library.url(scan)).frame(width: 48, height: 65).background(ScanTheme.background).clipShape(RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 7) {
+                Text(scan.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                Text("\(scan.pages) стор. · \(ByteCountFormatter.string(fromByteCount: Int64(scan.bytes), countStyle: .file))")
+                    .font(.caption).foregroundStyle(ScanTheme.muted)
+            }
+            Spacer(minLength: 3)
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(ScanTheme.muted)
+        }.paperCard(15)
+    }
+}
+
+struct AboutScanView: View {
+    var body: some View {
+        List {
+            Section("Аркуш · 1.0") {
+                Label("Сканування камерою", systemImage: "camera")
+                Label("Дві сторони картки на A4", systemImage: "rectangle.on.rectangle")
+                Label("Імпорт фото та PDF", systemImage: "square.and.arrow.down")
+                Label("Обрізання, поворот і фільтри", systemImage: "crop.rotate")
+            }
+            Section("Зберігання") {
+                Text("Бібліотека зберігається в контейнері застосунку із захистом файлів iOS. Автоматичне резервування бібліотеки в iCloud вимкнене. Для власної копії експортуйте PDF через «Поділитися».")
+                Text("Видалення застосунку видалить його локальну бібліотеку. Зберігайте потрібні PDF у «Файлах».")
+            }
+            Section("Формат картки") {
+                Text("A4: 210 × 297 мм. Розмір поля картки: 85,60 × 53,98 мм. Для друку зі збереженням розміру обирайте масштаб 100%.")
+                Text("Краї картки потрібно обрізати перед компонуванням. Пропорції зображення зберігаються.")
+            }
+            Section("Імпорт PDF") {
+                Text("PDF додається як зображення сторінок у нову скановану копію A4. Оригінальний файл не змінюється. Інтерактивні поля та текстовий шар у новій копії не зберігаються.")
+            }
+        }.scrollContentBackground(.hidden).scanPage().navigationTitle("Про застосунок").navigationBarTitleDisplayMode(.inline)
+    }
+}

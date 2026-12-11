@@ -1,0 +1,88 @@
+name: Build Arkush Scanner IPA
+on:
+  push:
+    branches: [main, codex/arkush-scanner]
+    paths: ['Arkush/**', '.github/workflows/arkush.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: Arkush
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start iPhone simulator
+        id: simulator
+        run: |
+          DEVICE_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); ds=[v for group in d["devices"].values() for v in group if v["name"].startswith("iPhone")]; print(next((v["udid"] for v in ds if "Pro" in v["name"]), ds[0]["udid"]))')
+          echo "id=$DEVICE_ID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$DEVICE_ID" || true
+      - name: Test A4 geometry and library metadata
+        run: swift test
+      - name: Generate Xcode project
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Build unsigned iPhone app
+        run: |
+          set -o pipefail
+          xcodebuild -project Arkush.xcodeproj -scheme Arkush -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' ARCHS=arm64 build | tee iphone-build.log
+      - name: Package IPA and source
+        run: |
+          mkdir -p Payload dist
+          ditto build/Build/Products/Release-iphoneos/Arkush.app Payload/Arkush.app
+          test -f Payload/Arkush.app/Arkush
+          ditto -c -k --keepParent Payload dist/Arkush.ipa
+          unzip -t dist/Arkush.ipa
+          git -C .. archive -o Arkush/dist/Arkush-source.zip HEAD Arkush .github/workflows/arkush.yml
+      - name: Upload iPhone IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Arkush-IPA
+          path: Arkush/dist/Arkush.ipa
+          if-no-files-found: error
+          retention-days: 30
+      - name: Build simulator app
+        run: |
+          set -o pipefail
+          xcodebuild -project Arkush.xcodeproj -scheme Arkush -configuration Debug -sdk iphonesimulator -destination 'id=${{ steps.simulator.outputs.id }}' -derivedDataPath build-simulator CODE_SIGNING_ALLOWED=NO build | tee simulator-build.log
+      - name: Wait for simulator
+        timeout-minutes: 8
+        run: xcrun simctl bootstatus '${{ steps.simulator.outputs.id }}' -b
+      - name: Capture screenshots and real PDF output
+        run: bash ci/snapshots.sh '${{ steps.simulator.outputs.id }}' build-simulator/Build/Products/Debug-iphonesimulator/Arkush.app
+      - name: Upload previews and PDF examples
+        uses: actions/upload-artifact@v4
+        with:
+          name: Arkush-Previews
+          path: |
+            Arkush/screenshots/*.png
+            Arkush/validation-pdfs/*.pdf
+          if-no-files-found: error
+          retention-days: 30
+      - name: Run interface tests
+        run: |
+          set -o pipefail
+          xcodebuild test -project Arkush.xcodeproj -scheme Arkush -configuration Debug -destination 'id=${{ steps.simulator.outputs.id }}' -derivedDataPath build-simulator -resultBundlePath ui-results.xcresult -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO | tee ui-tests.log
+      - name: Upload source project
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Arkush-Source
+          path: Arkush/dist/Arkush-source.zip
+          if-no-files-found: ignore
+          retention-days: 30
+      - name: Upload validation results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Arkush-Validation
+          path: |
+            Arkush/*.log
+            Arkush/ui-results.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
