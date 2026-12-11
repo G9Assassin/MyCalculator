@@ -45,7 +45,7 @@ struct CropEditor: View {
     @Environment(\.dismiss) private var dismiss
     let image: UIImage
     let onSave: (UIImage) -> Void
-    @State private var corners = [CGPoint(x: 0.03, y: 0.03), CGPoint(x: 0.97, y: 0.03), CGPoint(x: 0.97, y: 0.97), CGPoint(x: 0.03, y: 0.97)]
+    @State private var corners = [CGPoint(x: 0, y: 0), CGPoint(x: 1, y: 0), CGPoint(x: 1, y: 1), CGPoint(x: 0, y: 1)]
     @State private var error: String?
     @State private var detecting = false
     var body: some View {

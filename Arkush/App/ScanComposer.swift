@@ -96,7 +96,10 @@ struct ScanComposer: View {
             if draft.pages.indices.contains(index) {
                 HStack(spacing: 16) {
                     PageThumbnail(page: draft.pages[index]).frame(width: 105, height: 67).background(ScanTheme.background).clipShape(RoundedRectangle(cornerRadius: 7))
-                    Button { editing = PageEditRequest(id: draft.pages[index].id) } label: { Label("Редагувати", systemImage: "crop.rotate").font(.caption.weight(.medium)) }
+                    Button { editing = PageEditRequest(id: draft.pages[index].id) } label: {
+                        Image(systemName: "crop.rotate").font(.title3).frame(width: 40, height: 40)
+                            .background(ScanTheme.background, in: RoundedRectangle(cornerRadius: 11))
+                    }.accessibilityLabel("Редагувати \(index == 0 ? "лицьову" : "зворотну") сторону")
                     Spacer(minLength: 0)
                     addMenu(index: index, title: "Змінити", identifier: "side-\(index)")
                 }
