@@ -9,7 +9,7 @@ permissions:
 jobs:
   build:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     defaults:
@@ -17,14 +17,12 @@ jobs:
         working-directory: Arkush
     steps:
       - uses: actions/checkout@v4
-      - name: Start iPhone simulator
-        id: simulator
-        run: |
-          DEVICE_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); ds=[v for group in d["devices"].values() for v in group if v["name"].startswith("iPhone")]; print(next((v["udid"] for v in ds if "Pro" in v["name"]), ds[0]["udid"]))')
-          echo "id=$DEVICE_ID" >> "$GITHUB_OUTPUT"
-          xcrun simctl boot "$DEVICE_ID" || true
       - name: Test A4 geometry and library metadata
-        run: swift test
+        timeout-minutes: 10
+        run: |
+          set -o pipefail
+          swift --version
+          swift test --jobs 2 | tee core-tests.log
       - name: Generate Xcode project
         run: |
           command -v xcodegen >/dev/null || brew install xcodegen
@@ -48,6 +46,13 @@ jobs:
           path: Arkush/dist/Arkush.ipa
           if-no-files-found: error
           retention-days: 30
+      - name: Start iPhone simulator
+        id: simulator
+        timeout-minutes: 8
+        run: |
+          DEVICE_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); ds=[v for group in d["devices"].values() for v in group if v["name"].startswith("iPhone")]; print(next((v["udid"] for v in ds if "Pro" in v["name"]), ds[0]["udid"]))')
+          echo "id=$DEVICE_ID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$DEVICE_ID" || true
       - name: Build simulator app
         run: |
           set -o pipefail
@@ -64,6 +69,7 @@ jobs:
           path: |
             Arkush/screenshots/*.png
             Arkush/validation-pdfs/*.pdf
+            Arkush/validation-images/*.png
           if-no-files-found: error
           retention-days: 30
       - name: Run interface tests

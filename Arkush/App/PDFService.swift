@@ -3,7 +3,7 @@ import PDFKit
 
 enum PDFService {
     static func create(pages: [DraftPage], mode: ScanMode, arrangement: CardArrangement, scale: CardScale, title: String) throws -> Data {
-        guard !pages.isEmpty, pages.count <= ScanLimits.pages, mode != .card || pages.count == 2 else {
+        guard !pages.isEmpty, pages.count <= mode.maximumScans, mode != .card || pages.count == 2 else {
             throw ScanFailure.message("Додайте всі потрібні сторінки.")
         }
         let bounds = CGRect(origin: .zero, size: PaperLayout.a4)
@@ -12,26 +12,20 @@ enum PDFService {
         let renderer = UIGraphicsPDFRenderer(bounds: bounds, format: format)
         var unreadable = false
         let data = renderer.pdfData { context in
-            if mode == .card {
+            let groups = PaperLayout.scanGroups(count: pages.count, mode: mode)
+            let frames = mode == .card ? PaperLayout.cardFrames(arrangement: arrangement, scale: scale)
+                : (mode == .booklet ? PaperLayout.bookletFrames : [bounds.insetBy(dx: 18, dy: 18)])
+            for group in groups {
                 context.beginPage(); UIColor.white.setFill(); context.fill(bounds)
-                let frames = PaperLayout.cardFrames(arrangement: arrangement, scale: scale)
-                for (page, frame) in zip(pages, frames) {
+                for (index, frame) in zip(group, frames) {
                     autoreleasepool {
-                        guard let image = page.image() else { unreadable = true; return }
+                        guard let image = pages[index].image() else { unreadable = true; return }
                         image.draw(in: PaperLayout.fit(image.size, inside: frame))
-                    }
-                }
-            } else {
-                for page in pages {
-                    autoreleasepool {
-                        guard let image = page.image() else { unreadable = true; return }
-                        context.beginPage(); UIColor.white.setFill(); context.fill(bounds)
-                        image.draw(in: PaperLayout.fit(image.size, inside: bounds.insetBy(dx: 18, dy: 18)))
                     }
                 }
             }
         }
-        guard !unreadable, let document = PDFDocument(data: data), document.pageCount == (mode == .card ? 1 : pages.count) else {
+        guard !unreadable, let document = PDFDocument(data: data), document.pageCount == mode.outputPages(for: pages.count) else {
             throw ScanFailure.message("Не вдалося сформувати PDF. Спробуйте перезняти сторінку.")
         }
         return data
@@ -40,7 +34,7 @@ enum PDFService {
         let info = try url.resourceValues(forKeys: [.fileSizeKey])
         guard (info.fileSize ?? Int.max) <= ScanLimits.importBytes else { throw ScanFailure.message("Оберіть PDF розміром до 50 МБ.") }
         guard let pdf = PDFDocument(url: url), !pdf.isLocked else { throw ScanFailure.message("Не вдалося відкрити PDF. Можливо, він захищений паролем.") }
-        guard pdf.pageCount > 0, pdf.pageCount <= available else { throw ScanFailure.message("Забагато сторінок. У документі може бути до 20 сторінок.") }
+        guard pdf.pageCount > 0, pdf.pageCount <= available else { throw ScanFailure.message("У цьому документі можна додати ще \(available) сканів.") }
         // Imported PDFs become new scan images; the source file is never changed.
         return try (0..<pdf.pageCount).map { index in
             guard let page = pdf.page(at: index) else { throw ScanFailure.message("Не вдалося прочитати сторінку PDF.") }

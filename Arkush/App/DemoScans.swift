@@ -38,6 +38,34 @@ enum DemoScans {
             draw("A4 / 210 x 297 mm", at: CGPoint(x: 100, y: 1580), size: 25)
         }
     }
+    static func booklet(number: Int) -> UIImage {
+        let size = CGSize(width: 1000, height: 660)
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor(white: 0.97, alpha: 1).setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+            UIColor(red: CGFloat(number) * 0.12, green: 0.25, blue: 0.85 - CGFloat(number) * 0.1, alpha: 1).setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: size.width, height: 50))
+            draw("SAMPLE BOOKLET SCAN \(number)", at: CGPoint(x: 55, y: 105), size: 42, bold: true)
+            draw("SYNTHETIC / NOT A PASSPORT", at: CGPoint(x: 55, y: 175), size: 25)
+            draw("Scan \(number)  ->  A4 \((number + 1) / 2)", at: CGPoint(x: 55, y: 280), size: 45, bold: true)
+            draw(number % 2 == 1 ? "UPPER HALF" : "LOWER HALF", at: CGPoint(x: 55, y: 360), size: 29)
+            draw("No personal information", at: CGPoint(x: 55, y: 555), size: 25)
+        }
+    }
+    static func lightChart() -> UIImage {
+        let size = CGSize(width: 1000, height: 1200)
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+            UIColor.white.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+            draw("LIGHT / CONTRAST TEST", at: CGPoint(x: 70, y: 70), size: 42, bold: true)
+            draw("Synthetic image - no personal data", at: CGPoint(x: 70, y: 140), size: 26)
+            for (index, level) in [0.2, 0.45, 0.7, 0.88].enumerated() {
+                UIColor(white: level, alpha: 1).setFill()
+                ctx.fill(CGRect(x: 70, y: 240 + index * 195, width: 860, height: 145))
+            }
+            draw("Exposure / highlights / contrast", at: CGPoint(x: 70, y: 1080), size: 26)
+        }
+    }
     private static func draw(_ text: String, at point: CGPoint, size: CGFloat, bold: Bool = false) {
         (text as NSString).draw(at: point, withAttributes: [.font: UIFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular), .foregroundColor: UIColor(red: 0.14, green: 0.2, blue: 0.3, alpha: 1)])
     }
@@ -59,5 +87,34 @@ enum DemoScans {
         try horizontal.write(to: validation.appendingPathComponent("demo-card-horizontal.pdf"), options: .atomic)
         let enlarged = try PDFService.create(pages: cards.pages, mode: .card, arrangement: .vertical, scale: .enlarged, title: "Synthetic enlarged layout")
         try enlarged.write(to: validation.appendingPathComponent("demo-card-enlarged.pdf"), options: .atomic)
+        let book = ScanDraft(mode: .booklet); defer { book.cleanup() }
+        try book.add((1...5).map { booklet(number: $0) })
+        for (name, count) in [("demo-booklet-five.pdf", 5), ("demo-booklet-even.pdf", 4), ("demo-booklet-single.pdf", 1)] {
+            let pdf = try PDFService.create(pages: Array(book.pages.prefix(count)), mode: .booklet, arrangement: .vertical, scale: .actual, title: "Synthetic booklet")
+            try pdf.write(to: validation.appendingPathComponent(name), options: .atomic)
+            if count == 5 { try library.save(data: pdf, title: "Книжечка · зразок", mode: .booklet) }
+        }
+        book.pages[0].adjustments = .reducedGlare
+        let correctedBook = try PDFService.create(pages: book.pages, mode: .booklet, arrangement: .vertical, scale: .actual, title: "Synthetic corrected booklet")
+        try correctedBook.write(to: validation.appendingPathComponent("demo-booklet-adjusted.pdf"), options: .atomic)
+        let images = validation.deletingLastPathComponent().appendingPathComponent("ValidationImages", isDirectory: true)
+        try FileManager.default.createDirectory(at: images, withIntermediateDirectories: true)
+        let tone = ScanDraft(mode: .document); defer { tone.cleanup() }
+        try tone.add([lightChart()])
+        func writeTone(_ name: String) throws {
+            guard let image = tone.pages[0].image(limit: 1400), let data = image.pngData() else { throw ScanFailure.message("Tone validation image unavailable") }
+            try data.write(to: images.appendingPathComponent(name), options: .atomic)
+        }
+        try writeTone("tone-original.png")
+        tone.pages[0].adjustments.exposure = -1
+        try writeTone("tone-exposure.png")
+        tone.pages[0].adjustments = ToneAdjustments(highlights: 0.9)
+        try writeTone("tone-highlights.png")
+        tone.pages[0].adjustments = ToneAdjustments(contrast: 1.7)
+        try writeTone("tone-contrast.png")
+        tone.pages[0].adjustments = .reducedGlare
+        try writeTone("tone-glare.png")
+        tone.pages[0].adjustments = .identity
+        try writeTone("tone-reset.png")
     }
 }

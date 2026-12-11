@@ -32,14 +32,35 @@ struct ScanButton: View {
 }
 struct PageThumbnail: View {
     let page: DraftPage
+    var showOriginal = false
     @State private var image: UIImage?
     var body: some View {
         Group {
             if let image { Image(uiImage: image).resizable().scaledToFit() }
             else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-        }.task(id: "\(page.id)-\(page.turns)-\(page.filter.rawValue)-\(page.url.lastPathComponent)") {
-            image = await Task.detached(priority: .userInitiated) { page.image(limit: 900) }.value
+        }.task(id: "\(page.id)-\(page.turns)-\(page.filter.rawValue)-\(page.adjustments.hashValue)-\(page.url.lastPathComponent)-\(showOriginal)") {
+            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+            let result = await Task.detached(priority: .userInitiated) { page.image(limit: 900, applyFilter: !showOriginal) }.value
+            guard !Task.isCancelled else { return }
+            image = result
         }
+    }
+}
+struct BookletPaperPreview: View {
+    let pages: [DraftPage]
+    var body: some View {
+        GeometryReader { geometry in
+            let factor = geometry.size.width / PaperLayout.a4.width
+            ZStack(alignment: .topLeading) {
+                Color.white
+                ForEach(Array(pages.prefix(2).enumerated()), id: \.element.id) { index, page in
+                    let rect = PaperLayout.bookletFrames[index]
+                    PageThumbnail(page: page).frame(width: rect.width * factor, height: rect.height * factor)
+                        .position(x: rect.midX * factor, y: rect.midY * factor)
+                }
+            }
+        }.aspectRatio(PaperLayout.a4.width / PaperLayout.a4.height, contentMode: .fit)
+            .clipShape(RoundedRectangle(cornerRadius: 6)).overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ScanTheme.line))
     }
 }
 struct SavedThumbnail: View {

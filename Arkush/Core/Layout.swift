@@ -15,6 +15,17 @@ enum PaperLayout {
     static let pointsPerMM: CGFloat = 72.0 / 25.4
     static let a4 = CGSize(width: 210 * pointsPerMM, height: 297 * pointsPerMM)
     static let card = CGSize(width: 85.6 * pointsPerMM, height: 53.98 * pointsPerMM)
+    static var bookletFrames: [CGRect] {
+        let margin = 10 * pointsPerMM, gap = 8 * pointsPerMM
+        let height = (a4.height - 2 * margin - gap) / 2
+        return [CGRect(x: margin, y: margin, width: a4.width - 2 * margin, height: height),
+                CGRect(x: margin, y: margin + height + gap, width: a4.width - 2 * margin, height: height)]
+    }
+    static func scanGroups(count: Int, mode: ScanMode) -> [[Int]] {
+        guard count > 0 else { return [] }
+        let size = mode == .document ? 1 : 2
+        return stride(from: 0, to: count, by: size).map { Array($0..<min($0 + size, count)) }
+    }
     static func cardFrames(arrangement: CardArrangement, scale: CardScale) -> [CGRect] {
         let gap = 12 * pointsPerMM
         let maxWidth = (arrangement == .vertical ? 180.0 : 87.0) * pointsPerMM
@@ -39,9 +50,33 @@ enum PaperLayout {
 }
 
 enum ScanMode: String, Identifiable, Codable {
-    case document, card
+    case document, card, booklet
     var id: String { rawValue }
-    var title: String { self == .document ? "Документ" : "ID · 2 на 1" }
+    var title: String {
+        switch self { case .document: return "Документ"; case .card: return "ID · 2 на 1"; case .booklet: return "Паспорт-книжечка" }
+    }
+    var maximumScans: Int { self == .booklet ? 40 : (self == .card ? 2 : ScanLimits.pages) }
+    func outputPages(for scans: Int) -> Int { PaperLayout.scanGroups(count: scans, mode: self).count }
+}
+
+struct ToneAdjustments: Equatable, Hashable {
+    var exposure = 0.0
+    var brightness = 0.0
+    var contrast = 1.0
+    var highlights = 0.0
+    var shadows = 0.0
+    static let identity = ToneAdjustments()
+    static let reducedGlare = ToneAdjustments(exposure: -0.35, brightness: -0.02, contrast: 1.05, highlights: 0.8, shadows: 0.12)
+    var normalized: ToneAdjustments {
+        func clamp(_ value: Double, _ range: ClosedRange<Double>, fallback: Double) -> Double {
+            value.isFinite ? min(range.upperBound, max(range.lowerBound, value)) : fallback
+        }
+        return ToneAdjustments(exposure: clamp(exposure, -2...1, fallback: 0),
+                               brightness: clamp(brightness, -0.3...0.3, fallback: 0),
+                               contrast: clamp(contrast, 0.5...2, fallback: 1),
+                               highlights: clamp(highlights, 0...1, fallback: 0),
+                               shadows: clamp(shadows, 0...1, fallback: 0))
+    }
 }
 struct SavedScan: Codable, Identifiable, Hashable {
     var id: UUID

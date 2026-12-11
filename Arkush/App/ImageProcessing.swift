@@ -15,11 +15,13 @@ struct DraftPage: Identifiable {
     var url: URL
     var turns = 0
     var filter: ScanFilter = .original
+    var adjustments: ToneAdjustments = .identity
     func image(limit: Int = 2200, applyFilter: Bool = true) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
                    kCGImageSourceThumbnailMaxPixelSize: limit, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { return nil }
-        return ImageProcessing.render(UIImage(cgImage: cg), turns: turns, filter: applyFilter ? filter : .original)
+        return ImageProcessing.render(UIImage(cgImage: cg), turns: turns, filter: applyFilter ? filter : .original,
+                                      adjustments: applyFilter ? adjustments : .identity)
     }
 }
 enum ImageProcessing {
@@ -32,7 +34,7 @@ enum ImageProcessing {
             UIColor.white.setFill(); ctx.fill(CGRect(origin: .zero, size: size)); image.draw(in: CGRect(origin: .zero, size: size))
         }
     }
-    static func render(_ image: UIImage, turns: Int, filter: ScanFilter) -> UIImage {
+    static func render(_ image: UIImage, turns: Int, filter: ScanFilter, adjustments: ToneAdjustments = .identity) -> UIImage {
         let count = ((turns % 4) + 4) % 4
         let size = count % 2 == 0 ? image.size : CGSize(width: image.size.height, height: image.size.width)
         let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
@@ -41,11 +43,17 @@ enum ImageProcessing {
             ctx.cgContext.rotate(by: CGFloat(count) * .pi / 2)
             image.draw(in: CGRect(x: -image.size.width / 2, y: -image.size.height / 2, width: image.size.width, height: image.size.height))
         }
-        guard filter != .original, let input = CIImage(image: rotated), let adjustment = CIFilter(name: "CIColorControls") else { return rotated }
-        adjustment.setValue(input, forKey: kCIInputImageKey)
-        adjustment.setValue(0, forKey: kCIInputSaturationKey)
-        adjustment.setValue(filter == .contrast ? 1.8 : 1.0, forKey: kCIInputContrastKey)
-        guard let output = adjustment.outputImage, let cg = context.createCGImage(output, from: output.extent) else { return rotated }
+        let tone = adjustments.normalized
+        guard filter != .original || tone != .identity, var output = CIImage(image: rotated) else { return rotated }
+        let extent = output.extent
+        if tone.highlights != 0 || tone.shadows != 0 {
+            output = output.applyingFilter("CIHighlightShadowAdjust", parameters: ["inputHighlightAmount": 1 - tone.highlights, "inputShadowAmount": tone.shadows])
+        }
+        if tone.exposure != 0 { output = output.applyingFilter("CIExposureAdjust", parameters: ["inputEV": tone.exposure]) }
+        output = output.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: filter == .original ? 1.0 : 0.0,
+                              kCIInputContrastKey: (filter == .contrast ? 1.8 : 1.0) * tone.contrast,
+                              kCIInputBrightnessKey: tone.brightness])
+        guard let cg = context.createCGImage(output, from: extent) else { return rotated }
         return UIImage(cgImage: cg)
     }
     // Points use the image's top-left coordinate system, normalized to 0...1.
@@ -83,6 +91,7 @@ final class ScanDraft: ObservableObject, Identifiable {
     @Published var title = ""
     @Published var arrangement: CardArrangement = .vertical
     @Published var scale: CardScale = .actual
+    var previewEditor = false
     let mode: ScanMode
     let folder: URL
     init(mode: ScanMode) {
@@ -93,7 +102,7 @@ final class ScanDraft: ObservableObject, Identifiable {
     }
     func add(_ images: [UIImage], replacing index: Int? = nil) throws {
         let count = index == nil ? pages.count + images.count : pages.count
-        guard count <= (mode == .card ? 2 : ScanLimits.pages) else { throw ScanFailure.message(mode == .card ? "Для картки потрібні дві сторони." : "В одному документі може бути до 20 сторінок.") }
+        guard count <= mode.maximumScans else { throw ScanFailure.message(mode == .card ? "Для картки потрібні дві сторони." : "У цьому режимі можна додати до \(mode.maximumScans) сканів.") }
         if index != nil, images.count != 1 { throw ScanFailure.message("Для однієї сторони залиште один знімок у вікні сканера.") }
         var added: [DraftPage] = []
         for image in images {

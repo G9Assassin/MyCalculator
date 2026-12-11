@@ -59,6 +59,20 @@ struct ScanHome: View {
                         Image(systemName: "arrow.up.right").font(.subheadline)
                     }.padding(21).background(ScanTheme.peach, in: RoundedRectangle(cornerRadius: 24))
                 }.buttonStyle(.plain).accessibilityIdentifier("new-card")
+                Button { start(.booklet) } label: {
+                    HStack(spacing: 16) {
+                        Image(systemName: "book.closed").font(.system(size: 28, weight: .light))
+                            .foregroundStyle(ScanTheme.blue).frame(width: 54, height: 58)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 16))
+                        VStack(alignment: .leading, spacing: 7) {
+                            Text("Паспорт-книжечка").font(.subheadline.weight(.semibold))
+                            Text("Кожні два скани — на одному A4.\nУсі аркуші — в одному PDF.")
+                                .font(.caption).foregroundStyle(ScanTheme.muted)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right").font(.subheadline)
+                    }.padding(20).background(ScanTheme.blue.opacity(0.08), in: RoundedRectangle(cornerRadius: 24))
+                }.buttonStyle(.plain).accessibilityIdentifier("new-booklet")
                 HStack { Text("Мої документи").font(.title3.weight(.semibold)); Spacer(); Text("\(library.scans.count)").font(.caption.monospaced()).foregroundStyle(ScanTheme.muted) }
                 if library.scans.isEmpty { EmptyScans() }
                 else if filtered.isEmpty { Text("Нічого не знайдено.").foregroundStyle(ScanTheme.muted).padding(.vertical) }
@@ -87,6 +101,9 @@ struct ScanHome: View {
                         switch args[i + 1] {
                         case "card": start(.card, sample: true)
                         case "document": start(.document, sample: true)
+                        case "booklet": start(.booklet, sample: true)
+                        case "booklet-pdf": selected = library.scans.first { $0.mode == .booklet }
+                        case "adjustments": start(.document, sample: true, openEditor: true)
                         case "pdf": selected = library.scans.first { $0.mode == .card }
                         default: break
                         }
@@ -94,11 +111,17 @@ struct ScanHome: View {
                 }
             }
     }
-    private func start(_ mode: ScanMode, sample: Bool = false) {
+    private func start(_ mode: ScanMode, sample: Bool = false, openEditor: Bool = false) {
         let created = ScanDraft(mode: mode)
         if sample {
-            try? created.add(mode == .card ? [DemoScans.card(back: false), DemoScans.card(back: true)] : [DemoScans.document(number: 1), DemoScans.document(number: 2)])
-            created.title = mode == .card ? "Картка · зразок" : "Документ · зразок"
+            let samples = mode == .card ? [DemoScans.card(back: false), DemoScans.card(back: true)]
+                : (mode == .booklet ? (1...5).map { DemoScans.booklet(number: $0) } : [DemoScans.document(number: 1), DemoScans.document(number: 2)])
+            try? created.add(samples)
+            created.title = mode == .card ? "Картка · зразок" : (mode == .booklet ? "Книжечка · зразок" : "Документ · зразок")
+            if openEditor {
+                try? created.add([DemoScans.lightChart()], replacing: 0)
+                created.pages[0].adjustments = .reducedGlare; created.previewEditor = true
+            }
         }
         lastDraft = created; draft = created
     }
@@ -119,11 +142,16 @@ struct ScanHome: View {
 struct AboutScanView: View {
     var body: some View {
         List {
-            Section("Аркуш · 1.0") {
+            Section("Аркуш · 1.1") {
                 Label("Сканування камерою", systemImage: "camera")
                 Label("Дві сторони картки на A4", systemImage: "rectangle.on.rectangle")
+                Label("Паспорт-книжечка: два скани на A4", systemImage: "book.closed")
                 Label("Імпорт фото та PDF", systemImage: "square.and.arrow.down")
-                Label("Обрізання, поворот і фільтри", systemImage: "crop.rotate")
+                Label("Фільтри та ручна корекція світла", systemImage: "slider.horizontal.3")
+            }
+            Section("Світло й засвіти") {
+                Text("У редакторі кожного скану можна змінити експозицію, яскравість, контраст, світлі ділянки й тіні. Кнопка «Приглушити засвіти» застосовує початкову корекцію; її можна уточнити повзунками.")
+                Text("Якщо деталі вже повністю вибілені на знімку, відновити їх фільтрами неможливо. Перезніміть сторінку без прямого відблиску. У вікні камери за потреби оберіть кольоровий режим без посиленого контрасту.")
             }
             Section("Зберігання") {
                 Text("Бібліотека зберігається в контейнері застосунку із захистом файлів iOS. Автоматичне резервування бібліотеки в iCloud вимкнене. Для власної копії експортуйте PDF через «Поділитися».")
