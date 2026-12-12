@@ -5,7 +5,7 @@ import AVFoundation
 
 struct DocumentCamera: UIViewControllerRepresentable {
     var maximum: Int
-    let completion: (Result<[UIImage], Error>) -> Void
+    let completion: (Result<ScanImport?, Error>) -> Void
     func makeUIViewController(context: Context) -> VNDocumentCameraViewController {
         let camera = VNDocumentCameraViewController(); camera.delegate = context.coordinator; return camera
     }
@@ -13,16 +13,19 @@ struct DocumentCamera: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(maximum: maximum, completion: completion) }
     final class Coordinator: NSObject, VNDocumentCameraViewControllerDelegate {
         let maximum: Int
-        let completion: (Result<[UIImage], Error>) -> Void
-        init(maximum: Int, completion: @escaping (Result<[UIImage], Error>) -> Void) { self.maximum = maximum; self.completion = completion }
-        func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) { completion(.success([])) }
+        let completion: (Result<ScanImport?, Error>) -> Void
+        init(maximum: Int, completion: @escaping (Result<ScanImport?, Error>) -> Void) { self.maximum = maximum; self.completion = completion }
+        func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) { completion(.success(nil)) }
         func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) { completion(.failure(error)) }
         func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
             guard scan.pageCount <= maximum else {
                 completion(.failure(ScanFailure.message(maximum == 1 ? "Для цієї сторони залиште один знімок у сканері." : "Дозволено не більше \(maximum) додаткових сторінок."))); return
             }
-            let images = (0..<scan.pageCount).map { ImageProcessing.normalize(scan.imageOfPage(at: $0)) }
-            completion(.success(images))
+            do {
+                let batch = try ScanImport()
+                for index in 0..<scan.pageCount { try autoreleasepool { try batch.append(scan.imageOfPage(at: index)) } }
+                completion(.success(batch))
+            } catch { completion(.failure(error)) }
         }
     }
 }

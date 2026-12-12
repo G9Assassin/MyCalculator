@@ -79,8 +79,8 @@ struct ScanComposer: View {
                 DocumentCamera(maximum: available) { result in
                     camera = false
                     switch result {
-                    case .success(let images):
-                        if !images.isEmpty { do { try draft.add(images, replacing: replacementIndex) } catch { self.error = error.localizedDescription } }
+                    case .success(let batch):
+                        if let batch { defer { batch.cleanup() }; do { try draft.adopt(batch, replacing: replacementIndex) } catch { self.error = error.localizedDescription } }
                     case .failure(let failure): error = failure.localizedDescription
                     }
                 }.ignoresSafeArea()
@@ -297,13 +297,12 @@ struct ScanComposer: View {
         Task {
             defer { busy = false; photoItems = [] }
             do {
-                var images: [UIImage] = []
+                let batch = try ScanImport(); defer { batch.cleanup() }
                 for item in items {
-                    guard let data = try await item.loadTransferable(type: Data.self), data.count <= ScanLimits.importBytes,
-                          let image = UIImage(data: data) else { throw ScanFailure.message("Не вдалося прочитати фото. Спробуйте інший файл до 50 МБ.") }
-                    images.append(ImageProcessing.normalize(image))
+                    guard let data = try await item.loadTransferable(type: Data.self), data.count <= ScanLimits.importBytes else { throw ScanFailure.message("Не вдалося прочитати фото. Спробуйте інший файл до 50 МБ.") }
+                    try await Task.detached { try autoreleasepool { try batch.append(data: data) } }.value
                 }
-                try draft.add(images, replacing: replacementIndex)
+                try draft.adopt(batch, replacing: replacementIndex)
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -315,8 +314,8 @@ struct ScanComposer: View {
                 let url = try result.get(); let granted = url.startAccessingSecurityScopedResource()
                 defer { if granted { url.stopAccessingSecurityScopedResource() } }
                 let remaining = draft.mode.maximumScans - draft.pages.count
-                let images = try await Task.detached { try PDFService.importPDF(url, available: remaining) }.value
-                try draft.add(images)
+                let batch = try await Task.detached { try PDFService.importPDF(url, available: remaining) }.value
+                defer { batch.cleanup() }; try draft.adopt(batch)
             } catch { self.error = error.localizedDescription }
         }
     }

@@ -43,19 +43,21 @@ enum PDFService {
         }
         return data
     }
-    static func importPDF(_ url: URL, available: Int) throws -> [UIImage] {
+    static func importPDF(_ url: URL, available: Int) throws -> ScanImport {
         let info = try url.resourceValues(forKeys: [.fileSizeKey])
         guard (info.fileSize ?? Int.max) <= ScanLimits.importBytes else { throw ScanFailure.message("Оберіть PDF розміром до 50 МБ.") }
         guard let pdf = PDFDocument(url: url), !pdf.isLocked else { throw ScanFailure.message("Не вдалося відкрити PDF. Можливо, він захищений паролем.") }
         guard pdf.pageCount > 0, pdf.pageCount <= available else { throw ScanFailure.message("У цьому документі можна додати ще \(available) сканів.") }
         // Imported PDFs become new scan images; the source file is never changed.
-        return try (0..<pdf.pageCount).map { index in
+        let batch = try ScanImport()
+        for index in 0..<pdf.pageCount { try autoreleasepool {
             guard let page = pdf.page(at: index) else { throw ScanFailure.message("Не вдалося прочитати сторінку PDF.") }
             let rect = page.bounds(for: .cropBox)
             guard rect.width.isFinite, rect.height.isFinite, rect.width > 0, rect.height > 0 else { throw ScanFailure.message("Некоректний розмір сторінки.") }
             let factor = 3400 / max(rect.width, rect.height)
-            return page.thumbnail(of: CGSize(width: rect.width * factor, height: rect.height * factor), for: .cropBox)
-        }
+            try batch.append(page.thumbnail(of: CGSize(width: rect.width * factor, height: rect.height * factor), for: .cropBox))
+        } }
+        return batch
     }
 }
 

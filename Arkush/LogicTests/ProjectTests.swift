@@ -136,4 +136,23 @@ final class ProjectTests: XCTestCase {
         XCTAssertEqual(ScanLibrary(testFolder: root).scans,[original])
         XCTAssertFalse(FileManager.default.fileExists(atPath: copyFolder.path))
     }
+    @MainActor func testStagedImportsCommitAllPagesAndKeepDraftIntactOnFailure() throws {
+        let source = ScanDraft(mode: .document); defer { source.cleanup() }; try source.add([DemoScans.document(number: 1)])
+        let data = try PDFService.create(pages: source.pages,mode: .document,arrangement: .vertical,scale: .actual,title: "Synthetic import")
+        let url = source.folder.appendingPathComponent("sample.pdf"); try data.write(to: url)
+        let batch = try PDFService.importPDF(url,available: 20); defer { batch.cleanup() }
+        XCTAssertEqual(batch.pages.count,1)
+        let target = ScanDraft(mode: .document); defer { target.cleanup() }
+        target.incomingProfile = ToneProfile(title: "Gray",filter: .gray,adjustments: .reducedGlare)
+        try target.adopt(batch)
+        XCTAssertEqual(target.pages.count,1); XCTAssertEqual(target.pages[0].filter,.gray)
+        XCTAssertEqual(try Data(contentsOf: target.pages[0].url),try Data(contentsOf: batch.pages[0].url))
+        let old = target.pages[0].id
+        let next = try ScanImport(); defer { next.cleanup() }
+        try next.append(DemoScans.document(number: 2)); try next.append(DemoScans.document(number: 3))
+        try FileManager.default.removeItem(at: next.pages[1].url)
+        XCTAssertThrowsError(try target.adopt(next)); XCTAssertEqual(target.pages.count,1); XCTAssertEqual(target.pages[0].id,old)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: target.folder.path).count,1)
+        XCTAssertThrowsError(try PDFService.importPDF(url,available: 0))
+    }
 }
