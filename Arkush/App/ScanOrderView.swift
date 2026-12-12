@@ -114,7 +114,12 @@ private struct OrderGrid: UIViewRepresentable {
         func collectionView(_ collectionView: UICollectionView,performDropWith coordinator: UICollectionViewDropCoordinator) {
             guard let item = coordinator.items.first, let id = item.dragItem.localObject as? UUID,
                   let source = pages.firstIndex(where: { $0.id == id }), !pages.isEmpty else { return }
-            let target = min(max(0,coordinator.destinationIndexPath?.item ?? pages.count - 1),pages.count - 1)
+            // A drop inside the top/bottom content inset may not have an index path.
+            // Use the nearest visible end, so holding at the edge can also drop at the beginning.
+            let point = coordinator.session.location(in: collectionView)
+            let visible = collectionView.indexPathsForVisibleItems.map(\.item).sorted()
+            let fallback = point.y < collectionView.bounds.midY ? (visible.first ?? 0) : (visible.last.map { $0 + 1 } ?? pages.count - 1)
+            let target = min(max(0,coordinator.destinationIndexPath?.item ?? fallback),pages.count - 1)
             guard source != target else { return }
             dropping = true; _ = draft.move(pageID: id,to: target); pages = draft.pages
             let sourcePath = IndexPath(item: source,section: 0), targetPath = IndexPath(item: target,section: 0)

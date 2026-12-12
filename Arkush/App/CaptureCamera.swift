@@ -210,7 +210,7 @@ struct CaptureCameraView: View {
                     Spacer()
                     Button("Готово") { dismiss() }.font(.subheadline.weight(.semibold)).accessibilityIdentifier("camera-done").disabled(model.processing)
                 }.padding(.vertical, 6)
-                Text("Торкніться зображення для фокуса. Скан зберігається без автоматичного контрастного фільтра.").font(.caption2).foregroundStyle(ScanTheme.muted)
+                Text("Торкніться зображення для фокуса. Оригінал зберігається; результат обробки буде видно в редакторі.").font(.caption2).foregroundStyle(ScanTheme.muted)
             }.padding(17).scanPage().navigationTitle("Камера").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Закрити") { dismiss() }.disabled(model.processing) } }
                 .interactiveDismissDisabled(model.processing)
