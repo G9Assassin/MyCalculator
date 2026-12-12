@@ -108,14 +108,19 @@ enum ImageProcessing {
     private static func cleanPaper(_ input: CIImage, strength: Double) -> CIImage {
         let extent = input.extent, short = min(extent.width,extent.height)
         let window = min(81,max(5,Int((short * 0.025).rounded()) | 1))
-        // Estimate local paper illumination without text, then divide the original by that field.
+        // Neutralize the global paper tint, then estimate a SINGLE illumination field.
+        // A per-channel local field creates colored halos around blue ink/stamps.
+        let limits: [String: Any] = ["inputMinComponents": CIVector(x: 0.06,y: 0.06,z: 0.06,w: 1),"inputMaxComponents": CIVector(x: 1,y: 1,z: 1,w: 1)]
+        let white = input.applyingFilter("CIAreaMaximum",parameters: [kCIInputExtentKey: CIVector(cgRect: extent)])
+            .applyingFilter("CIColorClamp",parameters: limits).clampedToExtent()
+        let balanced = white.applyingFilter("CIDivideBlendMode",parameters: [kCIInputBackgroundImageKey: input]).cropped(to: extent)
         // Never blur the original text. Clamp the denominator so black areas cannot produce NaN.
-        let background = input.clampedToExtent()
+        let background = balanced.applyingFilter("CIMaximumComponent").clampedToExtent()
             .applyingFilter("CIMorphologyRectangleMaximum",parameters: ["inputWidth": window,"inputHeight": window])
             .applyingFilter("CIGaussianBlur",parameters: [kCIInputRadiusKey: max(2,short * 0.006)])
-            .applyingFilter("CIColorClamp",parameters: ["inputMinComponents": CIVector(x: 0.06,y: 0.06,z: 0.06,w: 1),"inputMaxComponents": CIVector(x: 1,y: 1,z: 1,w: 1)])
+            .applyingFilter("CIColorClamp",parameters: limits)
             .cropped(to: extent)
-        let corrected = background.applyingFilter("CIDivideBlendMode",parameters: [kCIInputBackgroundImageKey: input])
+        let corrected = background.applyingFilter("CIDivideBlendMode",parameters: [kCIInputBackgroundImageKey: balanced])
             .applyingFilter("CIColorControls",parameters: [kCIInputContrastKey: 1.03,kCIInputBrightnessKey: 0.01,kCIInputSaturationKey: 1])
             .applyingFilter("CIColorClamp",parameters: ["inputMinComponents": CIVector(x: 0,y: 0,z: 0,w: 0),"inputMaxComponents": CIVector(x: 1,y: 1,z: 1,w: 1)])
         return input.applyingFilter("CIDissolveTransition",parameters: [kCIInputTargetImageKey: corrected,kCIInputTimeKey: strength]).cropped(to: extent)

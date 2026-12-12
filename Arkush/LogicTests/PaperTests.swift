@@ -25,6 +25,8 @@ final class PaperTests: XCTestCase {
         XCTAssertLessThan(try rgb(clean,x: 100,y: 150,width: 20,height: 2).reduce(0,+) / 3,205)
         let blue = try rgb(clean,x: 840,y: 108,width: 30,height: 8)
         XCTAssertGreaterThan(blue[2] - blue[0],60)
+        let surroundingPaper = try rgb(clean,x: 840,y: 90,width: 30,height: 5)
+        XCTAssertLessThan(surroundingPaper.max()! - surroundingPaper.min()!,8,"A colored halo appeared around blue ink")
         let restored = ImageProcessing.render(original,turns: 0,filter: .cleanColor,cleanupStrength: 0)
         XCTAssertEqual(restored.pngData(),ImageProcessing.render(original,turns: 0,filter: .original).pngData())
     }
