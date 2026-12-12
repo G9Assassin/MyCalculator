@@ -48,8 +48,11 @@ final class ScannerUITests: XCTestCase {
         app.buttons["edit-saved"].tap(); XCTAssertTrue(app.buttons["add-pages"].waitForExistence(timeout: 15))
         app.buttons["add-pages"].tap(); app.buttons["Тестовий знімок"].tap()
         XCTAssertTrue(app.buttons["save-pdf"].label.contains("Зберегти зміни"))
-        app.buttons["save-pdf"].tap(); XCTAssertTrue(app.buttons["share-pdf"].waitForExistence(timeout: 20))
-        XCTAssertEqual(app.staticTexts["pdf-info"].label,"2 стор. · PDF")
+        app.buttons["save-pdf"].tap()
+        // The old viewer exists behind the editing sheet while PDF processing is still running.
+        expectation(for: NSPredicate(format: "label == %@","2 стор. · PDF"),evaluatedWith: app.staticTexts["pdf-info"])
+        waitForExpectations(timeout: 30)
+        XCTAssertTrue(app.buttons["share-pdf"].waitForExistence(timeout: 10))
     }
     func testBatchProfileAndExactSearchableExportSize() throws {
         let app = newDocument(scans: 2)
