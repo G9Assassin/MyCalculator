@@ -84,6 +84,7 @@ final class ScanLibrary: ObservableObject {
             let index = folder.appendingPathComponent("index.json")
             if FileManager.default.fileExists(atPath: index.path) {
                 scans = try JSONDecoder().decode([SavedScan].self, from: Data(contentsOf: index)); try ScanLimits.validate(scans)
+                removeDeletedFiles()
             }
             let presets = folder.appendingPathComponent("profiles.json")
             if FileManager.default.fileExists(atPath: presets.path) {
@@ -109,22 +110,20 @@ final class ScanLibrary: ObservableObject {
         next[index].title = name.trimmingCharacters(in: .whitespacesAndNewlines); try commit(next)
     }
     func delete(_ scan: SavedScan) throws {
-        let manager = FileManager.default
-        let trash = manager.temporaryDirectory.appendingPathComponent("trash-" + UUID().uuidString, isDirectory: true)
-        try manager.createDirectory(at: trash, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
-        let targets = [folder.appendingPathComponent(scan.id.uuidString + ".pdf"), folder.appendingPathComponent("projects/" + scan.id.uuidString)]
-        var moved: [(URL, URL)] = []
-        do {
-            for (index, original) in targets.enumerated() where manager.fileExists(atPath: original.path) {
-                let staged = trash.appendingPathComponent(String(index))
-                try manager.moveItem(at: original, to: staged); moved.append((original, staged))
-            }
-            try commit(scans.filter { $0.id != scan.id })
-        } catch {
-            for (original, staged) in moved.reversed() { try? manager.moveItem(at: staged, to: original) }
-            throw error
+        // Commit first: an interrupted deletion must never leave a live index pointing at missing files.
+        // Unreferenced files are removed now and retried after a successfully decoded index at startup.
+        try commit(scans.filter { $0.id != scan.id })
+        removeDeletedFiles()
+    }
+    private func removeDeletedFiles() {
+        let manager = FileManager.default, retained = Set(scans.map(\.id))
+        for item in (try? manager.contentsOfDirectory(at: folder,includingPropertiesForKeys: nil)) ?? [] where item.pathExtension == "pdf" {
+            if let id = UUID(uuidString: item.deletingPathExtension().lastPathComponent), !retained.contains(id) { try? manager.removeItem(at: item) }
         }
-        try? manager.removeItem(at: trash)
+        let projects = folder.appendingPathComponent("projects",isDirectory: true)
+        for item in (try? manager.contentsOfDirectory(at: projects,includingPropertiesForKeys: nil)) ?? [] {
+            if let id = UUID(uuidString: item.lastPathComponent), !retained.contains(id) { try? manager.removeItem(at: item) }
+        }
     }
     func commit(_ next: [SavedScan]) throws {
         guard ready else { throw ScanFailure.message("Бібліотека зараз недоступна.") }

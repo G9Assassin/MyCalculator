@@ -116,4 +116,24 @@ final class ProjectTests: XCTestCase {
         draft.pages[0].redactions = [UnitBox(x: 0.1,y: 0.2,width: 0.3,height: 0.1)]
         XCTAssertNotEqual(oldKey,draft.exportFingerprint + "\n" + draft.title)
     }
+    @MainActor func testShareCopyAndDeletionRetainOriginalAndRemoveAllCopyRevisions() async throws {
+        let (library,root) = try makeLibrary(); defer { try? FileManager.default.removeItem(at: root) }
+        let draft = ScanDraft(mode: .document); defer { draft.cleanup() }; try draft.add([DemoScans.ocrChart()])
+        let data = try await draft.renderPDF(), original = try library.save(draft: draft,data: data)
+        let copy = try await library.editableDraft(original,asCopy: true); defer { copy.cleanup() }
+        copy.pages[0].redactions = [DemoScans.secretBox]
+        let record = try library.save(draft: copy,data: try await copy.renderPDF())
+        XCTAssertNotEqual(record.id,original.id); XCTAssertEqual(library.scans.count,2)
+        copy.editingScanID = record.id; copy.options.watermark = "COPY"
+        _ = try library.save(draft: copy,data: try await copy.renderPDF())
+        let copyFolder = root.appendingPathComponent("projects/" + record.id.uuidString)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: copyFolder.path).count,2)
+        try library.delete(record)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copyFolder.path)); XCTAssertEqual(library.scans,[original])
+        XCTAssertEqual(try Data(contentsOf: library.url(original)),data)
+        // Simulate interruption after committing deletion but before unlinking an old source directory.
+        try FileManager.default.createDirectory(at: copyFolder,withIntermediateDirectories: true)
+        XCTAssertEqual(ScanLibrary(testFolder: root).scans,[original])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copyFolder.path))
+    }
 }

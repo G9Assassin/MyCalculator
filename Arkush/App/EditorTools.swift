@@ -60,7 +60,7 @@ struct OCRTextView: View {
                 else if !working && error == nil { Text("Текст не знайдено. Перевірте різкість, освітлення та обрізання скану.").foregroundStyle(ScanTheme.muted) }
                 Text("OCR може помилятися. Перевіряйте імена й числа перед використанням. Закриті ділянки не розпізнаються.").font(.caption).foregroundStyle(ScanTheme.muted)
             }.padding(20)
-        }.scanPage().navigationTitle("Розпізнаний текст").navigationBarTitleDisplayMode(.inline)
+        }.scanPage().navigationTitle("Текст сканів").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Закрити") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button(copied ? "Скопійовано" : "Копіювати") { UIPasteboard.general.string = text; copied = true }.disabled(text.isEmpty).accessibilityIdentifier("copy-ocr") }

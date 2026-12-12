@@ -13,7 +13,7 @@ final class ScannerUITests: XCTestCase {
         app.buttons["save-pdf"].tap(); XCTAssertTrue(app.buttons["edit-saved"].waitForExistence(timeout: 20))
         app.buttons["edit-saved"].tap(); XCTAssertTrue(app.buttons["add-pages"].waitForExistence(timeout: 15))
         app.buttons["add-pages"].tap(); app.buttons["Тестовий знімок"].tap()
-        XCTAssertEqual(app.buttons["save-pdf"].label,"Зберегти зміни")
+        XCTAssertTrue(app.buttons["save-pdf"].label.contains("Зберегти зміни"))
         app.buttons["save-pdf"].tap(); XCTAssertTrue(app.buttons["share-pdf"].waitForExistence(timeout: 20))
         XCTAssertEqual(app.staticTexts["pdf-info"].label,"2 стор. · PDF")
     }

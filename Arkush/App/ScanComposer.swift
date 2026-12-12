@@ -400,7 +400,13 @@ struct PageEditor: View {
                 case .batch: BatchProfilesView(draft: draft, selectedIndex: index ?? 0)
                 }
             } }
-            .task { if let requested = draft.previewPageTool { draft.previewPageTool = nil; pageTool = requested } }
+            .task {
+                if let requested = draft.previewPageTool {
+                    try? await Task.sleep(for: .milliseconds(900))
+                    guard !Task.isCancelled else { return }
+                    draft.previewPageTool = nil; pageTool = requested
+                }
+            }
             .alert("Не вдалося зберегти", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("Зрозуміло", role: .cancel) {} } message: { Text(error ?? "") }
     }
     private func toneBinding(_ keyPath: WritableKeyPath<ToneAdjustments, Double>) -> Binding<Double> {
