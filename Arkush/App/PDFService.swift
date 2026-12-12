@@ -14,16 +14,18 @@ enum PDFService {
         var processingError: Error?
         let data = renderer.pdfData { context in
             let groups = PaperLayout.scanGroups(count: pages.count, mode: mode)
-            let frames = mode == .card ? PaperLayout.cardFrames(arrangement: arrangement, scale: scale)
-                : (mode == .booklet ? PaperLayout.bookletFrames : [bounds.insetBy(dx: 18, dy: 18)])
             for group in groups {
-                context.beginPage(); UIColor.white.setFill(); context.fill(bounds)
+                let paper = mode == .document ? PaperLayout.documentSize(image: pages[group[0]].displaySize,orientation: options.paperOrientation ?? .portrait) : PaperLayout.a4
+                let pageBounds = CGRect(origin: .zero,size: paper)
+                let frames = mode == .card ? PaperLayout.cardFrames(arrangement: arrangement, scale: scale)
+                    : (mode == .booklet ? PaperLayout.bookletFrames : [pageBounds.insetBy(dx: 18, dy: 18)])
+                context.beginPage(withBounds: pageBounds,pageInfo: [:]); UIColor.white.setFill(); context.fill(pageBounds)
                 for (index, frame) in zip(group, frames) {
                     autoreleasepool {
                         guard let source = pages[index].image(limit: options.quality.maximumPixels) else { unreadable = true; return }
                         let marked = ImageProcessing.privacy(source, boxes: [], watermark: options.watermark)
                         guard let bytes = marked.jpegData(compressionQuality: options.quality.jpegQuality), let image = UIImage(data: bytes) else { unreadable = true; return }
-                        let destination = mode == .document && pages[index].fillsA4 ? bounds : frame
+                        let destination = mode == .document && pages[index].fillsA4 ? pageBounds : frame
                         let imageRect = PaperLayout.fit(image.size, inside: destination)
                         image.draw(in: imageRect)
                         if options.searchable {
@@ -91,7 +93,7 @@ final class ScanLibrary: ObservableObject {
             let presets = folder.appendingPathComponent("profiles.json")
             if FileManager.default.fileExists(atPath: presets.path) {
                 profiles = (try? JSONDecoder().decode([ToneProfile].self, from: Data(contentsOf: presets))) ?? []
-                profiles = profiles.filter { !$0.title.isEmpty && $0.title.count <= 60 && $0.adjustments == $0.adjustments.normalized }
+                profiles = profiles.filter { !$0.title.isEmpty && $0.title.count <= 60 && $0.adjustments == $0.adjustments.normalized && ($0.cleanupStrength.map({ $0.isFinite && (0...1).contains($0) }) ?? true) }
             }
         } catch { ready = false; self.error = "Не вдалося відкрити бібліотеку. Файли залишено без змін. \(error.localizedDescription)" }
     }
@@ -135,7 +137,7 @@ final class ScanLibrary: ObservableObject {
     }
     func saveProfile(_ profile: ToneProfile) throws {
         let name = profile.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, name.count <= 60, profiles.count < 30 else { throw ScanFailure.message("Назва профілю: 1–60 символів. Можна зберегти до 30 профілів.") }
+        guard !name.isEmpty, name.count <= 60, profiles.count < 30, profile.cleanupStrength.map({ $0.isFinite && (0...1).contains($0) }) ?? true else { throw ScanFailure.message("Назва профілю: 1–60 символів. Можна зберегти до 30 профілів. Перевірте параметри очищення.") }
         var value = profile; value.title = name; value.adjustments = value.adjustments.normalized
         let next = profiles + [value]
         try JSONEncoder().encode(next).write(to: folder.appendingPathComponent("profiles.json"), options: [.atomic, .completeFileProtection]); profiles = next

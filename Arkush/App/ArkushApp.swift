@@ -96,7 +96,7 @@ struct ScanHome: View {
             .task {
                 guard !prepared else { return }; prepared = true
                 if ProcessInfo.processInfo.arguments.contains("--snapshot") {
-                    do { try DemoScans.seed(library: library); try await DemoScans.seedAdvanced(library: library) } catch { library.error = error.localizedDescription; return }
+                    do { try DemoScans.seed(library: library); try await DemoScans.seedAdvanced(library: library); try await DemoScans.seedPaperValidation() } catch { library.error = error.localizedDescription; return }
                     let args = ProcessInfo.processInfo.arguments
                     var screen = "home"
                     if let i = args.firstIndex(of: "--screen"), args.indices.contains(i + 1) {
@@ -122,6 +122,10 @@ struct ScanHome: View {
                             if screen == "export" { created.options.searchable = true; created.options.watermark = "Копія для надсилання"; created.previewTool = .export }
                             lastDraft = created; draft = created
                         case "camera": previewCamera = true
+                        case "order":
+                            let created = ScanDraft(mode: .booklet); try? created.add((1...10).map { DemoScans.booklet(number: $0) }); created.previewTool = .order; lastDraft = created; draft = created
+                        case "paper":
+                            let created = ScanDraft(mode: .document); try? created.add([DemoScans.shadowChart()]); created.pages[0].filter = .cleanColor; created.previewEditor = true; created.title = "Очищення паперу"; lastDraft = created; draft = created
                         default: break
                         }
                     }
@@ -132,6 +136,7 @@ struct ScanHome: View {
     }
     private func start(_ mode: ScanMode, sample: Bool = false, openEditor: Bool = false) {
         let created = ScanDraft(mode: mode)
+        created.defaultFilter = mode == .document ? .cleanColor : .original
         if sample {
             let samples = mode == .card ? [DemoScans.card(back: false), DemoScans.card(back: true)]
                 : (mode == .booklet ? (1...5).map { DemoScans.booklet(number: $0) } : [DemoScans.document(number: 1), DemoScans.document(number: 2)])
@@ -161,7 +166,9 @@ struct ScanHome: View {
 struct AboutScanView: View {
     var body: some View {
         List {
-            Section("Аркуш · 1.2") {
+            Section("Аркуш · 1.3") {
+                Label("Перетягування сканів пальцем",systemImage: "hand.draw")
+                Label("Очищення тіней і відтінку паперу",systemImage: "doc.text.viewfinder")
                 Label("Сканування камерою", systemImage: "camera")
                 Label("Дві сторони картки на A4", systemImage: "rectangle.on.rectangle")
                 Label("Паспорт-книжечка: два скани на A4", systemImage: "book.closed")
@@ -186,6 +193,8 @@ struct AboutScanView: View {
                 Text("Компактний PDF зручний для надсилання; звичайний балансує якість і розмір; режим для друку зберігає найбільше доступних деталей. Точний розмір можна порахувати перед збереженням. Нові знімки зберігаються у вищій роздільності; уже втрачені деталі старих сканів не відновлюються.")
             }
             Section("Світло й засвіти") {
+                Text("Нові звичайні документи отримують режим «Чистий документ»: він вирівнює фон і зменшує тіні. У редакторі є сила очищення, «Документ Ч/Б» та «Оригінал». Картки й паспортні скани з фотографіями автоматично не вибілюються. Попередні документи зберігають свою обробку.")
+                Text("У меню порядку затисніть мініатюру й перетягніть її. Біля краю сітка прокручується. У книжечці пари перебудовуються автоматично. Зміни порядку зберігаються кнопкою «Створити PDF» або «Зберегти зміни».")
                 Text("У редакторі кожного скану можна змінити експозицію, яскравість, контраст, світлі ділянки й тіні. Кнопка «Приглушити засвіти» застосовує початкову корекцію; її можна уточнити повзунками.")
                 Text("Якщо деталі вже повністю вибілені на знімку, відновити їх фільтрами неможливо. Перезніміть сторінку без прямого відблиску. У вікні камери за потреби оберіть кольоровий режим без посиленого контрасту.")
             }

@@ -79,7 +79,8 @@ enum DemoScans {
         let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
         return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
             UIColor(white: 0.97, alpha: 1).setFill(); ctx.fill(CGRect(origin: .zero, size: size))
-            UIColor(red: CGFloat(number) * 0.12, green: 0.25, blue: 0.85 - CGFloat(number) * 0.1, alpha: 1).setFill()
+            let marker = CGFloat((number - 1) % 5 + 1)
+            UIColor(red: marker * 0.12, green: 0.25, blue: 0.85 - marker * 0.1, alpha: 1).setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: size.width, height: 50))
             draw("SAMPLE BOOKLET SCAN \(number)", at: CGPoint(x: 55, y: 105), size: 42, bold: true)
             draw("SYNTHETIC / NOT A PASSPORT", at: CGPoint(x: 55, y: 175), size: 25)
@@ -107,6 +108,13 @@ enum DemoScans {
     }
     static func seed(library: ScanLibrary) throws {
         guard library.scans.isEmpty else { return }
+        let cached = FileManager.default.urls(for: .documentDirectory,in: .userDomainMask)[0].appendingPathComponent("Validation",isDirectory: true)
+        if FileManager.default.fileExists(atPath: cached.appendingPathComponent("ready").path) {
+            for (file,title,mode) in [("demo-document.pdf","Документ · зразок",ScanMode.document),("demo-card-a4.pdf","Картка · зразок",.card),("demo-booklet-five.pdf","Книжечка · зразок",.booklet)] {
+                try library.save(data: Data(contentsOf: cached.appendingPathComponent(file)),title: title,mode: mode)
+            }
+            return
+        }
         let docs = ScanDraft(mode: .document); defer { docs.cleanup() }
         try docs.add([document(number: 1), document(number: 2)])
         let documentPDF = try PDFService.create(pages: docs.pages, mode: .document, arrangement: .vertical, scale: .actual, title: "Sample document")
@@ -152,5 +160,6 @@ enum DemoScans {
         try writeTone("tone-glare.png")
         tone.pages[0].adjustments = .identity
         try writeTone("tone-reset.png")
+        try Data().write(to: validation.appendingPathComponent("ready"))
     }
 }

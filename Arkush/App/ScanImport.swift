@@ -39,8 +39,9 @@ extension ScanDraft {
         do {
             for source in batch.pages {
                 var page = source; page.url = folder.appendingPathComponent(UUID().uuidString + ".jpg")
+                page.filter = defaultFilter
                 try FileManager.default.copyItem(at: source.url,to: page.url); prepared.append(page)
-                if let profile = incomingProfile { prepared[prepared.count - 1].filter = profile.filter; prepared[prepared.count - 1].adjustments = profile.adjustments.normalized }
+                if let profile = incomingProfile { prepared[prepared.count - 1].filter = profile.filter; prepared[prepared.count - 1].adjustments = profile.adjustments.normalized; prepared[prepared.count - 1].cleanupStrength = profile.cleanupStrength ?? 0.95 }
             }
         } catch { for page in prepared { try? FileManager.default.removeItem(at: page.url) }; throw error }
         if let index, let page = prepared.first { pages[index] = page } else { pages.append(contentsOf: prepared) }

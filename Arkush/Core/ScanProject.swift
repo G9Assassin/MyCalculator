@@ -2,10 +2,11 @@ import Foundation
 import CoreGraphics
 
 enum ScanFilter: String, Codable, CaseIterable, Identifiable {
-    case original, gray, contrast
+    case original, gray, contrast, cleanColor, cleanGray
+    var cleansPaper: Bool { self == .cleanColor || self == .cleanGray }
     var id: String { rawValue }
     var title: String {
-        switch self { case .original: return "Колір"; case .gray: return "Сірий"; case .contrast: return "Контраст" }
+        switch self { case .original: return "Оригінал"; case .gray: return "Сірий"; case .contrast: return "Контраст"; case .cleanColor: return "Чистий документ"; case .cleanGray: return "Документ Ч/Б" }
     }
 }
 enum ExportQuality: String, Codable, CaseIterable, Identifiable {
@@ -25,6 +26,8 @@ struct ExportOptions: Codable, Equatable, Hashable {
     var quality: ExportQuality = .balanced
     var searchable = false
     var watermark = ""
+    // Missing in 1.2: nil keeps the previous portrait layout when reopening old projects.
+    var paperOrientation: PaperOrientation? = .automatic
 }
 struct UnitBox: Codable, Equatable, Hashable {
     var x: Double
@@ -63,6 +66,7 @@ struct ToneProfile: Codable, Identifiable, Equatable, Hashable {
     var title: String
     var filter: ScanFilter
     var adjustments: ToneAdjustments
+    var cleanupStrength: Double? = nil
 }
 struct PageRecord: Codable {
     var id: UUID
@@ -73,6 +77,7 @@ struct PageRecord: Codable {
     var redactions: [UnitBox]
     var fillsA4: Bool
     var ocr: OCRSnapshot?
+    var cleanupStrength: Double? = nil
     var fileName: String { id.uuidString + ".jpg" }
 }
 struct StoredProject: Codable {
@@ -88,6 +93,7 @@ struct StoredProject: Codable {
               Set(pages.map(\.id)).count == pages.count else { throw ScanFailure.message("Некоректний проєкт документа.") }
         for page in pages {
             guard (0..<4).contains(page.turns), page.adjustments == page.adjustments.normalized,
+                  page.cleanupStrength.map({ $0.isFinite && (0...1).contains($0) }) ?? true,
                   page.redactions.count <= 100, page.redactions.allSatisfy(\.isValid),
                   page.ocr?.spans.allSatisfy({ $0.box.isValid && $0.text.count <= 10000 && $0.confidence.isFinite }) ?? true else {
                 throw ScanFailure.message("Некоректні налаштування скану.")

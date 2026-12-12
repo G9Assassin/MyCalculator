@@ -9,7 +9,7 @@ xcrun simctl status_bar "$DEVICE_ID" override --time 9:41 --dataNetwork wifi --w
 sleep 12
 APP_DATA=$(xcrun simctl get_app_container "$DEVICE_ID" com.personal.arkush.scanner data)
 READY_FILE="$APP_DATA/Documents/SnapshotReady"
-for screen in home card pdf document booklet booklet-pdf adjustments saved-edit batch export ocr privacy camera; do
+for screen in home card pdf document booklet booklet-pdf adjustments saved-edit batch export ocr privacy camera order paper; do
   xcrun simctl terminate "$DEVICE_ID" com.personal.arkush.scanner 2>/dev/null || true
   rm -f "$READY_FILE"
   xcrun simctl launch "$DEVICE_ID" com.personal.arkush.scanner --snapshot --screen "$screen"
@@ -25,4 +25,6 @@ done
 cp "$APP_DATA"/Documents/Validation/*.pdf validation-pdfs/
 cp "$APP_DATA"/Documents/Validation12/*.pdf validation-pdfs/
 cp "$APP_DATA"/Documents/Validation12/*.json validation-pdfs/
+cp "$APP_DATA"/Documents/Validation13/*.pdf validation-pdfs/
+cp "$APP_DATA"/Documents/Validation13/*.png validation-images/
 cp "$APP_DATA"/Documents/ValidationImages/*.png validation-images/

@@ -9,6 +9,14 @@ struct ExportOptionsView: View {
     @State private var error: String?
     var body: some View {
         Form {
+            if draft.mode == .document {
+                Section("Орієнтація A4") {
+                    Picker("Аркуш",selection: Binding(get: { draft.options.paperOrientation ?? .portrait },set: { draft.options.paperOrientation = $0 })) {
+                        ForEach(PaperOrientation.allCases) { Text($0.title).tag($0) }
+                    }.accessibilityIdentifier("paper-orientation")
+                    Text("Автоматично: горизонтальний скан отримує альбомний A4, вертикальний — книжковий. В одному PDF можуть бути обидві орієнтації.").font(.caption).foregroundStyle(ScanTheme.muted)
+                }
+            }
             Section("Якість PDF") {
                 Picker("Якість", selection: $draft.options.quality) { ForEach(ExportQuality.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented).accessibilityIdentifier("export-quality")
                 Text("Компактний — для надсилання. Звичайний — баланс деталей і розміру. Для друку — найбільше доступних деталей.").font(.caption).foregroundStyle(ScanTheme.muted)
@@ -110,7 +118,7 @@ struct BatchProfilesView: View {
                     if let sample { PageThumbnail(page: sample).frame(height: 150).frame(maxWidth: .infinity) }
                     Toggle("Також для наступних знімків", isOn: $includeNew)
                     Button("Застосувати до всіх сканів") {
-                        if let sample { draft.apply(ToneProfile(title: "Обробка скану", filter: sample.filter, adjustments: sample.adjustments), includeNew: includeNew); applied = true }
+                        if let sample { draft.apply(ToneProfile(title: "Обробка скану", filter: sample.filter, adjustments: sample.adjustments,cleanupStrength: sample.cleanupStrength), includeNew: includeNew); applied = true }
                     }.accessibilityIdentifier("batch-apply")
                     Text("Копіюються лише колір і корекція світла. Обрізання, порядок та закриті ділянки залишаються індивідуальними.").font(.caption).foregroundStyle(ScanTheme.muted)
                 }
@@ -118,13 +126,15 @@ struct BatchProfilesView: View {
                     TextField("Назва профілю", text: $profileName).accessibilityIdentifier("profile-name")
                     Button("Зберегти профіль") {
                         guard let sample else { return }
-                        do { try library.saveProfile(ToneProfile(title: profileName, filter: sample.filter, adjustments: sample.adjustments)); profileName = "" }
+                        do { try library.saveProfile(ToneProfile(title: profileName, filter: sample.filter, adjustments: sample.adjustments,cleanupStrength: sample.cleanupStrength)); profileName = "" }
                         catch { self.error = error.localizedDescription }
                     }.disabled(profileName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityIdentifier("save-profile")
                 }
             }
             Section("Профілі") {
-                Button("Колір без корекції") { apply(ToneProfile(title: "Колір", filter: .original, adjustments: .identity)) }
+                Button("Чистий документ") { apply(ToneProfile(title: "Чистий документ",filter: .cleanColor,adjustments: .identity)) }
+                Button("Документ Ч/Б") { apply(ToneProfile(title: "Документ Ч/Б",filter: .cleanGray,adjustments: .identity)) }
+                Button("Оригінал без корекції") { apply(ToneProfile(title: "Оригінал", filter: .original, adjustments: .identity)) }
                 Button("Менше засвітів") { apply(ToneProfile(title: "Менше засвітів", filter: .original, adjustments: .reducedGlare)) }
                 ForEach(library.profiles) { profile in
                     HStack {

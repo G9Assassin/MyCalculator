@@ -5,7 +5,7 @@ import AVFoundation
 import UniformTypeIdentifiers
 
 struct PageEditRequest: Identifiable { let id: UUID }
-enum ComposerTool: String, Identifiable { case batch, ocr, export; var id: String { rawValue } }
+enum ComposerTool: String, Identifiable { case batch, ocr, export, order; var id: String { rawValue } }
 
 struct ScanComposer: View {
     @EnvironmentObject private var library: ScanLibrary
@@ -56,12 +56,14 @@ struct ScanComposer: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Закрити") { if draft.pages.isEmpty { dismiss() } else { discard = true } }.disabled(busy) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Button("Порядок сканів",systemImage: "square.grid.2x2") { tool = .order }.disabled(draft.pages.count < 2)
                         Button("Пакетна обробка й профілі", systemImage: "slider.horizontal.3") { tool = .batch }
                         Button("Розпізнати текст", systemImage: "text.viewfinder") { tool = .ocr }.disabled(draft.pages.isEmpty)
                         Button("Якість і параметри PDF", systemImage: "doc.badge.gearshape") { tool = .export }
                         if draft.editingScanID != nil { Button("Зберегти окрему копію", systemImage: "doc.on.doc") { save(asCopy: true) }.disabled(!canSave) }
                     } label: { Image(systemName: "ellipsis.circle") }.accessibilityIdentifier("composer-tools")
                 }
+                ToolbarItem(placement: .topBarTrailing) { Button { tool = .order } label: { Image(systemName: "square.grid.2x2") }.disabled(draft.pages.count < 2).accessibilityLabel("Порядок сканів").accessibilityIdentifier("reorder-pages") }
                 if draft.mode != .card { ToolbarItem(placement: .topBarTrailing) { addMenu(index: nil, title: "Додати", identifier: "add-pages") } }
             }
             .safeAreaInset(edge: .bottom) {
@@ -99,6 +101,7 @@ struct ScanComposer: View {
                 case .batch: BatchProfilesView(draft: draft)
                 case .ocr: OCRTextView(draft: draft)
                 case .export: ExportOptionsView(draft: draft)
+                case .order: ScanOrderView(draft: draft)
                 }
             } }
             .task {
@@ -348,9 +351,19 @@ struct PageEditor: View {
                 PageThumbnail(page: draft.pages[index], showOriginal: showOriginal).padding(12).frame(maxWidth: .infinity).frame(height: 245)
                     .background(.white, in: RoundedRectangle(cornerRadius: 15))
                 Toggle("Показати оригінал", isOn: $showOriginal).font(.subheadline).accessibilityIdentifier("compare-original")
-                Picker("Фільтр", selection: Binding(get: { draft.pages[index].filter }, set: { draft.pages[index].filter = $0 })) {
-                    ForEach(ScanFilter.allCases) { Text($0.title).tag($0) }
-                }.pickerStyle(.segmented).disabled(showOriginal)
+                VStack(spacing: 12) {
+                    HStack {
+                        Text("Обробка").font(.subheadline.weight(.medium))
+                        Spacer()
+                        Picker("Обробка", selection: Binding(get: { draft.pages[index].filter }, set: { draft.pages[index].filter = $0 })) {
+                            ForEach(ScanFilter.allCases) { Text($0.title).tag($0) }
+                        }.pickerStyle(.menu).accessibilityIdentifier("scan-processing")
+                    }
+                    if draft.pages[index].filter.cleansPaper {
+                        ToneSlider(title: "Очищення фону й тіней",value: Binding(get: { draft.pages[index].cleanupStrength },set: { draft.pages[index].cleanupStrength = $0 }),range: 0...1,unit: .percent,identifier: "cleanup-strength")
+                        Text("Для паперу й бланків. Для фотографій, карток і кольорового фону оберіть «Оригінал». Джерело збережене; порівняйте тонкі лінії та рукопис.").font(.caption).foregroundStyle(ScanTheme.muted)
+                    }
+                }.paperCard(16).disabled(showOriginal)
                 VStack(spacing: 15) {
                     HStack {
                         Label("Світло й контраст", systemImage: "slider.horizontal.3").font(.subheadline.weight(.semibold))

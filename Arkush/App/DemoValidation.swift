@@ -4,8 +4,14 @@ import PDFKit
 // Called only with --snapshot. No user files are read or exported.
 extension DemoScans {
     static func seedAdvanced(library: ScanLibrary) async throws {
+        let directory = FileManager.default.urls(for: .documentDirectory,in: .userDomainMask)[0].appendingPathComponent("Validation12",isDirectory: true)
         let draft = ScanDraft(mode: .document); defer { draft.cleanup() }
         draft.title = "Редагований · зразок"
+        if FileManager.default.fileExists(atPath: directory.appendingPathComponent("ready").path) {
+            try draft.add([ocrChart(),document(number: 2)]); draft.pages[0].adjustments.exposure = -0.25
+            try library.save(draft: draft,data: Data(contentsOf: directory.appendingPathComponent("demo-v12-edited.pdf")))
+            try library.saveProfile(ToneProfile(title: "Мій профіль",filter: .original,adjustments: .reducedGlare)); return
+        }
         try draft.add([ocrChart()])
         let first = try await draft.renderPDF()
         let record = try library.save(draft: draft,data: first)
@@ -19,7 +25,6 @@ extension DemoScans {
         let originalIntact = try Data(contentsOf: firstURL) == first
         try library.saveProfile(ToneProfile(title: "Мій профіль",filter: .original,adjustments: .reducedGlare))
 
-        let directory = FileManager.default.urls(for: .documentDirectory,in: .userDomainMask)[0].appendingPathComponent("Validation12",isDirectory: true)
         if FileManager.default.fileExists(atPath: directory.appendingPathComponent("ready").path) { return }
         try FileManager.default.createDirectory(at: directory,withIntermediateDirectories: true)
         func write(_ data: Data,_ name: String) throws { try data.write(to: directory.appendingPathComponent(name),options: .atomic) }

@@ -3,6 +3,29 @@ import CoreGraphics
 @testable import ScanCore
 
 final class ScanCoreTests: XCTestCase {
+    func testPageMovesInsertRatherThanSwapAndHandleEnds() {
+        XCTAssertEqual(PageOrder.moving([1,2,3,4,5],from: 0,to: 4),[2,3,4,5,1])
+        XCTAssertEqual(PageOrder.moving([1,2,3,4,5],from: 4,to: 0),[5,1,2,3,4])
+        XCTAssertEqual(PageOrder.moving([1,2,3],from: 1,to: 99),[1,3,2])
+        XCTAssertEqual(PageOrder.moving([1,2,3],from: -1,to: 0),[1,2,3])
+        let all = Array(0..<40), moved = PageOrder.moving(Array(0..<40),from: 0,to: 39)
+        XCTAssertEqual(Set(moved),Set(all)); XCTAssertEqual(moved.count,40)
+        XCTAssertEqual(PaperLayout.scanGroups(count: moved.count,mode: .booklet).map { $0.map { moved[$0] } }.last,[39,0])
+    }
+    func testAutomaticAndForcedA4Orientation() {
+        let wide = CGSize(width: 1000,height: 700), tall = CGSize(width: 700,height: 1000)
+        XCTAssertEqual(PaperLayout.documentSize(image: wide,orientation: .automatic),CGSize(width: PaperLayout.a4.height,height: PaperLayout.a4.width))
+        XCTAssertEqual(PaperLayout.documentSize(image: tall,orientation: .automatic),PaperLayout.a4)
+        XCTAssertEqual(PaperLayout.documentSize(image: wide,orientation: .portrait),PaperLayout.a4)
+        XCTAssertEqual(PaperLayout.documentSize(image: tall,orientation: .landscape),CGSize(width: PaperLayout.a4.height,height: PaperLayout.a4.width))
+    }
+    func testVersion12OptionsAndProfilesKeepPreviousSettings() throws {
+        let options = try JSONDecoder().decode(ExportOptions.self,from: Data("{\"quality\":\"balanced\",\"searchable\":false,\"watermark\":\"\"}".utf8))
+        XCTAssertNil(options.paperOrientation)
+        XCTAssertEqual(ExportOptions().paperOrientation,.automatic)
+        let profile = try JSONDecoder().decode(ToneProfile.self,from: Data("{\"id\":\"00000000-0000-0000-0000-000000000001\",\"title\":\"Old\",\"filter\":\"original\",\"adjustments\":{\"exposure\":0,\"brightness\":0,\"contrast\":1,\"highlights\":0,\"shadows\":0}}".utf8))
+        XCTAssertEqual(profile.filter,.original); XCTAssertNil(profile.cleanupStrength)
+    }
     func testMaskDragClampsAndRejectsTinySelections() {
         let box = UnitBox.drag(from: CGPoint(x: -10,y: 25),to: CGPoint(x: 150,y: 75),size: CGSize(width: 100,height: 100))
         XCTAssertEqual(box, UnitBox(x: 0,y: 0.25,width: 1,height: 0.5))

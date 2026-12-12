@@ -1,6 +1,22 @@
 import Foundation
 import CoreGraphics
 
+enum PaperOrientation: String, Codable, CaseIterable, Identifiable {
+    case automatic, portrait, landscape
+    var id: String { rawValue }
+    var title: String { switch self { case .automatic: return "Автоматично"; case .portrait: return "Книжкова"; case .landscape: return "Альбомна" } }
+}
+
+enum PageOrder {
+    static func moving<Element>(_ items: [Element], from source: Int, to destination: Int) -> [Element] {
+        guard items.indices.contains(source), !items.isEmpty else { return items }
+        var result = items
+        let item = result.remove(at: source)
+        result.insert(item,at: min(max(0,destination),result.count))
+        return result
+    }
+}
+
 enum CardArrangement: String, Codable, CaseIterable, Identifiable {
     case vertical, horizontal
     var id: String { rawValue }
@@ -15,6 +31,10 @@ enum PaperLayout {
     static let pointsPerMM: CGFloat = 72.0 / 25.4
     static let a4 = CGSize(width: 210 * pointsPerMM, height: 297 * pointsPerMM)
     static let card = CGSize(width: 85.6 * pointsPerMM, height: 53.98 * pointsPerMM)
+    static func documentSize(image: CGSize, orientation: PaperOrientation) -> CGSize {
+        let landscape = orientation == .landscape || (orientation == .automatic && image.width > image.height * 1.04)
+        return landscape ? CGSize(width: a4.height,height: a4.width) : a4
+    }
     static var bookletFrames: [CGRect] {
         let margin = 10 * pointsPerMM, gap = 8 * pointsPerMM
         let height = (a4.height - 2 * margin - gap) / 2

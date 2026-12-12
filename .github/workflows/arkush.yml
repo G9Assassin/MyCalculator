@@ -1,7 +1,7 @@
 name: Build Arkush Scanner IPA
 on:
   push:
-    branches: [main, codex/arkush-scanner, codex/arkush-scanner-fast, codex/arkush-1-2]
+    branches: [main, codex/arkush-scanner, codex/arkush-scanner-fast, codex/arkush-1-2, codex/arkush-1-3]
     paths: ['Arkush/**', '.github/workflows/arkush.yml']
   workflow_dispatch:
 permissions:

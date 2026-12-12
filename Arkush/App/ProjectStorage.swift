@@ -42,10 +42,12 @@ extension ScanLibrary {
         let loaded = try await Task.detached(priority: .userInitiated) { try ProjectFiles.restore(pdfURL: pdfURL, hasSources: hasSources) }.value
         let project = loaded.project
         let draft = ScanDraft(mode: project.mode, restoredFolder: loaded.folder)
+        draft.defaultFilter = project.mode == .document ? .cleanColor : .original
         for record in project.pages {
             var page = DraftPage(id: record.id, url: loaded.folder.appendingPathComponent(record.fileName))
             page.contentID = record.contentID; page.turns = record.turns
             page.filter = record.filter; page.adjustments = record.adjustments
+            page.cleanupStrength = record.cleanupStrength ?? 0.95
             page.redactions = record.redactions; page.fillsA4 = record.fillsA4; page.ocr = record.ocr
             draft.pages.append(page)
         }

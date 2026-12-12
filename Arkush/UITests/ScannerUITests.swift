@@ -2,6 +2,40 @@ import XCTest
 
 final class ScannerUITests: XCTestCase {
     override func setUpWithError() throws { continueAfterFailure = false }
+    func testFingerDragOrderPersistsAfterSavingAndReopening() throws {
+        let app = newDocument(scans: 4)
+        app.buttons["reorder-pages"].tap()
+        let grid = app.collectionViews["scan-order-grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 10)); XCTAssertEqual(grid.cells.count,4)
+        let first = grid.cells.element(boundBy: 0), last = grid.cells.element(boundBy: 3)
+        let id = first.identifier
+        first.press(forDuration: 1,thenDragTo: last)
+        let moved = grid.cells[id]
+        let position = NSPredicate(format: "value == %@","Позиція 4 із 4")
+        expectation(for: position,evaluatedWith: moved); waitForExpectations(timeout: 10)
+        app.navigationBars["Порядок сканів"].buttons["Готово"].tap(); app.buttons["save-pdf"].tap()
+        XCTAssertTrue(app.buttons["edit-saved"].waitForExistence(timeout: 25)); app.buttons["edit-saved"].tap()
+        XCTAssertTrue(app.buttons["reorder-pages"].waitForExistence(timeout: 15)); app.buttons["reorder-pages"].tap()
+        XCTAssertTrue(grid.waitForExistence(timeout: 10)); XCTAssertEqual(grid.cells.element(boundBy: 3).identifier,id)
+    }
+    func testBookletDragScrollsToTheTopAndUpdatesPairLabels() throws {
+        let app = XCUIApplication(); app.launchArguments = ["--uitest"]; app.launch()
+        XCTAssertTrue(app.buttons["new-booklet"].waitForExistence(timeout: 10))
+        for _ in 0..<3 { if app.buttons["new-booklet"].isHittable { break }; app.swipeUp() }; app.buttons["new-booklet"].tap()
+        for _ in 0..<10 { app.buttons["add-pages"].tap(); app.buttons["Тестовий знімок"].tap() }
+        app.buttons["reorder-pages"].tap()
+        let grid = app.collectionViews["scan-order-grid"]
+        XCTAssertTrue(grid.waitForExistence(timeout: 10))
+        let last = grid.cells.matching(NSPredicate(format: "label == %@","Скан №10")).firstMatch
+        for _ in 0..<5 { if last.exists && last.isHittable { break }; grid.swipeUp() }
+        XCTAssertTrue(last.exists && last.isHittable)
+        let id = last.identifier
+        last.coordinate(withNormalizedOffset: CGVector(dx: 0.5,dy: 0.5)).press(forDuration: 1,thenDragTo: grid.coordinate(withNormalizedOffset: CGVector(dx: 0.25,dy: 0.01)),withVelocity: .slow,thenHoldForDuration: 6)
+        let moved = grid.cells[id]
+        expectation(for: NSPredicate(format: "value != %@","Позиція 10 із 10"),evaluatedWith: moved); waitForExpectations(timeout: 10)
+        app.navigationBars["Порядок сканів"].buttons["Готово"].tap()
+        XCTAssertEqual(app.staticTexts["composer-summary"].label,"Сканів: 10 / 40 · Аркушів A4: 5")
+    }
     private func newDocument(scans: Int = 1) -> XCUIApplication {
         let app = XCUIApplication(); app.launchArguments = ["--uitest"]; app.launch()
         XCTAssertTrue(app.buttons["new-document"].waitForExistence(timeout: 10)); app.buttons["new-document"].tap()
@@ -116,7 +150,7 @@ final class ScannerUITests: XCTestCase {
         XCTAssertTrue(app.buttons["new-document"].waitForExistence(timeout: 10)); app.buttons["new-document"].tap()
         for _ in 0..<2 { app.buttons["add-pages"].tap(); app.buttons["Тестовий знімок"].tap() }
         app.buttons["Редагувати"].firstMatch.tap()
-        app.buttons["Сірий"].tap(); app.buttons["Готово"].tap()
+        app.buttons["scan-processing"].tap(); app.buttons["Сірий"].tap(); app.buttons["Готово"].tap()
         app.buttons["save-pdf"].tap()
         XCTAssertTrue(app.buttons["share-pdf"].waitForExistence(timeout: 15))
         XCTAssertEqual(app.staticTexts["pdf-info"].label, "2 стор. · PDF")

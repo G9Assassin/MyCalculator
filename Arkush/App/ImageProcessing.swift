@@ -13,21 +13,28 @@ struct DraftPage: Identifiable {
     var redactions: [UnitBox] = []
     var fillsA4 = false
     var ocr: OCRSnapshot?
+    var cleanupStrength = 0.95
+    var displaySize: CGSize {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL,nil), let properties = CGImageSourceCopyPropertiesAtIndex(source,0,nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? NSNumber, let height = properties[kCGImagePropertyPixelHeight] as? NSNumber else { return PaperLayout.a4 }
+        let size = CGSize(width: width.doubleValue,height: height.doubleValue)
+        return turns % 2 == 0 ? size : CGSize(width: size.height,height: size.width)
+    }
     var fingerprint: String {
         let boxes = redactions.map { "\($0.x),\($0.y),\($0.width),\($0.height)" }.joined(separator: ";")
         let a = adjustments.normalized
-        return "\(contentID)-\(turns % 4)-\(filter.rawValue)-\(a.exposure)-\(a.brightness)-\(a.contrast)-\(a.highlights)-\(a.shadows)-\(boxes)"
+        return "\(contentID)-\(turns % 4)-\(filter.rawValue)-\(cleanupStrength)-\(a.exposure)-\(a.brightness)-\(a.contrast)-\(a.highlights)-\(a.shadows)-\(boxes)"
     }
     var record: PageRecord {
         PageRecord(id: id, contentID: contentID, turns: ((turns % 4) + 4) % 4, filter: filter,
-                   adjustments: adjustments.normalized, redactions: redactions, fillsA4: fillsA4, ocr: ocr)
+                   adjustments: adjustments.normalized, redactions: redactions, fillsA4: fillsA4, ocr: ocr, cleanupStrength: cleanupStrength)
     }
     func image(limit: Int = 2200, applyFilter: Bool = true) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
                    kCGImageSourceThumbnailMaxPixelSize: limit, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else { return nil }
         let rendered = ImageProcessing.render(UIImage(cgImage: cg), turns: turns, filter: applyFilter ? filter : .original,
-                                              adjustments: applyFilter ? adjustments : .identity)
+                                              adjustments: applyFilter ? adjustments : .identity, cleanupStrength: cleanupStrength)
         // Masks stay visible even while comparing tone controls with the original.
         return ImageProcessing.privacy(rendered, boxes: redactions)
     }
@@ -69,7 +76,7 @@ enum ImageProcessing {
             }
         }
     }
-    static func render(_ image: UIImage, turns: Int, filter: ScanFilter, adjustments: ToneAdjustments = .identity) -> UIImage {
+    static func render(_ image: UIImage, turns: Int, filter: ScanFilter, adjustments: ToneAdjustments = .identity, cleanupStrength: Double = 0.95) -> UIImage {
         let count = ((turns % 4) + 4) % 4
         let size = count % 2 == 0 ? image.size : CGSize(width: image.size.height, height: image.size.width)
         let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
@@ -79,17 +86,39 @@ enum ImageProcessing {
             image.draw(in: CGRect(x: -image.size.width / 2, y: -image.size.height / 2, width: image.size.width, height: image.size.height))
         }
         let tone = adjustments.normalized
-        guard filter != .original || tone != .identity, var output = CIImage(image: rotated) else { return rotated }
+        let strength = cleanupStrength.isFinite ? min(1,max(0,cleanupStrength)) : 0.95
+        if tone == .identity && (filter == .original || (filter == .cleanColor && strength == 0)) { return rotated }
+        guard var output = CIImage(image: rotated) else { return rotated }
         let extent = output.extent
+        if filter.cleansPaper && strength > 0 { output = cleanPaper(output,strength: strength) }
+        if filter == .cleanGray {
+            output = output.applyingFilter("CIColorControls",parameters: [kCIInputSaturationKey: 0])
+                .applyingFilter("CIGammaAdjust",parameters: ["inputPower": 2.6])
+        }
         if tone.highlights != 0 || tone.shadows != 0 {
             output = output.applyingFilter("CIHighlightShadowAdjust", parameters: ["inputHighlightAmount": 1 - tone.highlights, "inputShadowAmount": tone.shadows])
         }
         if tone.exposure != 0 { output = output.applyingFilter("CIExposureAdjust", parameters: ["inputEV": tone.exposure]) }
-        output = output.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: filter == .original ? 1.0 : 0.0,
+        output = output.applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: filter == .gray || filter == .contrast || filter == .cleanGray ? 0.0 : 1.0,
                               kCIInputContrastKey: (filter == .contrast ? 1.8 : 1.0) * tone.contrast,
                               kCIInputBrightnessKey: tone.brightness])
         guard let cg = context.createCGImage(output, from: extent) else { return rotated }
         return UIImage(cgImage: cg)
+    }
+    private static func cleanPaper(_ input: CIImage, strength: Double) -> CIImage {
+        let extent = input.extent, short = min(extent.width,extent.height)
+        let window = min(81,max(5,Int((short * 0.025).rounded()) | 1))
+        // Estimate local paper illumination without text, then divide the original by that field.
+        // Never blur the original text. Clamp the denominator so black areas cannot produce NaN.
+        let background = input.clampedToExtent()
+            .applyingFilter("CIMorphologyRectangleMaximum",parameters: ["inputWidth": window,"inputHeight": window])
+            .applyingFilter("CIGaussianBlur",parameters: [kCIInputRadiusKey: max(2,short * 0.006)])
+            .applyingFilter("CIColorClamp",parameters: ["inputMinComponents": CIVector(x: 0.06,y: 0.06,z: 0.06,w: 1),"inputMaxComponents": CIVector(x: 1,y: 1,z: 1,w: 1)])
+            .cropped(to: extent)
+        let corrected = background.applyingFilter("CIDivideBlendMode",parameters: [kCIInputBackgroundImageKey: input])
+            .applyingFilter("CIColorControls",parameters: [kCIInputContrastKey: 1.03,kCIInputBrightnessKey: 0.01,kCIInputSaturationKey: 1])
+            .applyingFilter("CIColorClamp",parameters: ["inputMinComponents": CIVector(x: 0,y: 0,z: 0,w: 0),"inputMaxComponents": CIVector(x: 1,y: 1,z: 1,w: 1)])
+        return input.applyingFilter("CIDissolveTransition",parameters: [kCIInputTargetImageKey: corrected,kCIInputTimeKey: strength]).cropped(to: extent)
     }
     // Points use the image's top-left coordinate system, normalized to 0...1.
     static func crop(_ image: UIImage, corners: [CGPoint]) throws -> UIImage {
@@ -128,6 +157,7 @@ final class ScanDraft: ObservableObject, Identifiable {
     @Published var scale: CardScale = .actual
     @Published var options = ExportOptions()
     @Published var incomingProfile: ToneProfile?
+    var defaultFilter: ScanFilter = .original
     var editingScanID: UUID?
     var legacyImport = false
     var sharingCopy = false
@@ -156,7 +186,8 @@ final class ScanDraft: ObservableObject, Identifiable {
             guard let data = ImageProcessing.normalize(image).jpegData(compressionQuality: 0.96) else { throw ScanFailure.message("Не вдалося прочитати зображення.") }
             try data.write(to: url, options: [.atomic, .completeFileProtection])
             var page = DraftPage(id: id, url: url)
-            if let profile = incomingProfile { page.filter = profile.filter; page.adjustments = profile.adjustments }
+            page.filter = defaultFilter
+            if let profile = incomingProfile { page.filter = profile.filter; page.adjustments = profile.adjustments; page.cleanupStrength = profile.cleanupStrength ?? 0.95 }
             added.append(page)
         }
         if let index, pages.indices.contains(index), let page = added.first { pages[index] = page }
@@ -171,7 +202,7 @@ final class ScanDraft: ObservableObject, Identifiable {
         objectWillChange.send()
     }
     func apply(_ profile: ToneProfile, toAll: Bool = true, includeNew: Bool = false) {
-        if toAll { for i in pages.indices { pages[i].filter = profile.filter; pages[i].adjustments = profile.adjustments.normalized } }
+        if toAll { for i in pages.indices { pages[i].filter = profile.filter; pages[i].adjustments = profile.adjustments.normalized; pages[i].cleanupStrength = profile.cleanupStrength ?? 0.95 } }
         incomingProfile = includeNew ? profile : nil
     }
     func rotate(at index: Int) {
@@ -179,6 +210,11 @@ final class ScanDraft: ObservableObject, Identifiable {
         pages[index].turns = (pages[index].turns + 1) % 4
         pages[index].redactions = pages[index].redactions.map(\.rotatedClockwise)
         pages[index].ocr = nil
+    }
+    @discardableResult func move(pageID: UUID, to destination: Int) -> Bool {
+        guard let source = pages.firstIndex(where: { $0.id == pageID }), source != min(max(0,destination),pages.count - 1) else { return false }
+        pages = PageOrder.moving(pages,from: source,to: destination)
+        return true
     }
     var exportFingerprint: String {
         let project = StoredProject(mode: mode, arrangement: arrangement, scale: scale, options: options, pages: pages.map(\.record))
