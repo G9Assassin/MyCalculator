@@ -22,6 +22,7 @@ struct ScanHome: View {
     @State private var selected: SavedScan?
     @State private var search = ""
     @State private var prepared = false
+    @State private var previewCamera = false
     private var filtered: [SavedScan] { library.scans.filter { search.isEmpty || $0.title.localizedCaseInsensitiveContains(search) } }
     var body: some View {
         ScrollView {
@@ -95,7 +96,7 @@ struct ScanHome: View {
             .task {
                 guard !prepared else { return }; prepared = true
                 if ProcessInfo.processInfo.arguments.contains("--snapshot") {
-                    do { try DemoScans.seed(library: library) } catch { library.error = error.localizedDescription; return }
+                    do { try DemoScans.seed(library: library); try await DemoScans.seedAdvanced(library: library) } catch { library.error = error.localizedDescription; return }
                     let args = ProcessInfo.processInfo.arguments
                     var screen = "home"
                     if let i = args.firstIndex(of: "--screen"), args.indices.contains(i + 1) {
@@ -107,12 +108,27 @@ struct ScanHome: View {
                         case "booklet-pdf": selected = library.scans.first { $0.mode == .booklet }
                         case "adjustments": start(.document, sample: true, openEditor: true)
                         case "pdf": selected = library.scans.first { $0.mode == .card }
+                        case "saved-edit":
+                            if let record = library.scans.first(where: { $0.revision != nil }) {
+                                do { let created = try await library.editableDraft(record); lastDraft = created; draft = created } catch { library.error = error.localizedDescription }
+                            }
+                        case "batch", "export", "ocr", "privacy":
+                            let created = ScanDraft(mode: .document)
+                            try? created.add([DemoScans.ocrChart(),DemoScans.document(number: 2)])
+                            created.title = screen == "privacy" ? "Копія документа" : "Документ · зразок"
+                            if screen == "privacy" { created.pages[0].redactions = [DemoScans.secretBox]; created.previewEditor = true; created.previewPageTool = .privacy; created.sharingCopy = true }
+                            if screen == "ocr" { created.previewTool = .ocr }
+                            if screen == "batch" { created.pages[0].adjustments = .reducedGlare; created.previewTool = .batch }
+                            if screen == "export" { created.options.searchable = true; created.options.watermark = "Копія для надсилання"; created.previewTool = .export }
+                            lastDraft = created; draft = created
+                        case "camera": previewCamera = true
                         default: break
                         }
                     }
-                    DemoScans.markSnapshotReady(screen: screen)
+                    if screen != "ocr" { DemoScans.markSnapshotReady(screen: screen) }
                 }
             }
+            .fullScreenCover(isPresented: $previewCamera) { CaptureCameraView(maximum: 20,singleReplacement: false) { _ in } }
     }
     private func start(_ mode: ScanMode, sample: Bool = false, openEditor: Bool = false) {
         let created = ScanDraft(mode: mode)
@@ -145,12 +161,29 @@ struct ScanHome: View {
 struct AboutScanView: View {
     var body: some View {
         List {
-            Section("Аркуш · 1.1") {
+            Section("Аркуш · 1.2") {
                 Label("Сканування камерою", systemImage: "camera")
                 Label("Дві сторони картки на A4", systemImage: "rectangle.on.rectangle")
                 Label("Паспорт-книжечка: два скани на A4", systemImage: "book.closed")
                 Label("Імпорт фото та PDF", systemImage: "square.and.arrow.down")
                 Label("Фільтри та ручна корекція світла", systemImage: "slider.horizontal.3")
+                Label("Повторне редагування збережених документів", systemImage: "pencil")
+                Label("Пакетна обробка й власні профілі", systemImage: "square.stack")
+                Label("Розпізнавання тексту на iPhone", systemImage: "text.viewfinder")
+                Label("Закриття даних і позначка копії", systemImage: "rectangle.fill")
+            }
+            Section("Камера") {
+                Text("У власній камері світло регулюється повзунком EV ще до знімка. Дотик задає фокус; доступні автообрізання та ліхтарик. Знімки додаються до документа по одному. Системний сканер також доступний у меню додавання.")
+                Text("Індикатор дуже яскравих ділянок орієнтовний: білий папір також може його викликати. Перед знімком перевірте різкість і змініть кут, якщо видно відблиск.")
+            }
+            Section("Редагування й копії") {
+                Text("Версія 1.2 зберігає окремі скани до застосування фільтрів і PDF, тому нові документи можна відкрити повторно. Це займає додаткове місце. Попередня версія документа залишається в приватному сховищі до видалення документа.")
+                Text("Старі PDF відкриваються як готові сторінки A4, оскільки вихідні знімки в попередніх версіях не зберігалися. Для надсилання можна створити окрему копію: початковий документ залишається окремо.")
+                Text("Закриті ділянки під час експорту прибираються з самого зображення. OCR виконується після закриття даних. Вихідні знімки лишаються лише в приватній бібліотеці; меню «Поділитися» надсилає тільки готовий PDF.")
+            }
+            Section("Текст і якість") {
+                Text("OCR доступне в інструментах редактора й збереженого документа. Для пошуку всередині PDF увімкніть «PDF із пошуком» у параметрах експорту. Розпізнавання не змінює видимий текст на скані й може помилятися.")
+                Text("Компактний PDF зручний для надсилання; звичайний балансує якість і розмір; режим для друку зберігає найбільше доступних деталей. Точний розмір можна порахувати перед збереженням. Нові знімки зберігаються у вищій роздільності; уже втрачені деталі старих сканів не відновлюються.")
             }
             Section("Світло й засвіти") {
                 Text("У редакторі кожного скану можна змінити експозицію, яскравість, контраст, світлі ділянки й тіні. Кнопка «Приглушити засвіти» застосовує початкову корекцію; її можна уточнити повзунками.")

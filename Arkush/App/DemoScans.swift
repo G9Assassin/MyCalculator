@@ -3,6 +3,34 @@ import UIKit
 // Synthetic validation fixtures. These are not identity documents and contain no personal data.
 @MainActor
 enum DemoScans {
+    static let secretBox = UnitBox(x: 0.035,y: 0.35,width: 0.93,height: 0.12)
+    static func ocrChart() -> UIImage {
+        let size = CGSize(width: 1200,height: 1400)
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+        return UIGraphicsImageRenderer(size: size,format: format).image { ctx in
+            UIColor.white.setFill(); ctx.fill(CGRect(origin: .zero,size: size))
+            draw("SYNTHETIC FIXTURE / NOT AN ID",at: CGPoint(x: 70,y: 70),size: 28)
+            draw("PUBLIC SAMPLE",at: CGPoint(x: 70,y: 220),size: 62,bold: true)
+            draw("PRIVATE TOKEN 918273",at: CGPoint(x: 70,y: 520),size: 52,bold: true)
+            draw("ТЕСТОВИЙ ДОКУМЕНТ",at: CGPoint(x: 70,y: 850),size: 54,bold: true)
+            draw("Quality / OCR / privacy test",at: CGPoint(x: 70,y: 1200),size: 32)
+        }
+    }
+    static func qualityChart() -> UIImage {
+        let size = CGSize(width: 2400,height: 3400)
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
+        return UIGraphicsImageRenderer(size: size,format: format).image { ctx in
+            UIColor.white.setFill(); ctx.fill(CGRect(origin: .zero,size: size))
+            var value: UInt32 = 12345
+            for y in stride(from: 300,to: 3100,by: 20) { for x in stride(from: 80,to: 2320,by: 20) {
+                value = 1664525 &* value &+ 1013904223
+                UIColor(red: CGFloat(value & 255) / 255,green: CGFloat((value >> 8) & 255) / 255,blue: CGFloat((value >> 16) & 255) / 255,alpha: 1).setFill()
+                ctx.fill(CGRect(x: x,y: y,width: 20,height: 20))
+            } }
+            draw("QUALITY TEST / NOT AN ID",at: CGPoint(x: 80,y: 90),size: 70,bold: true)
+            draw("Synthetic detail chart",at: CGPoint(x: 80,y: 3230),size: 50)
+        }
+    }
     static func markSnapshotReady(screen: String) {
         // Independent of the home view's task: PDF navigation can dismiss that view.
         Task { @MainActor in

@@ -2,7 +2,7 @@ import UIKit
 import PDFKit
 
 enum PDFService {
-    static func create(pages: [DraftPage], mode: ScanMode, arrangement: CardArrangement, scale: CardScale, title: String) throws -> Data {
+    static func create(pages: [DraftPage], mode: ScanMode, arrangement: CardArrangement, scale: CardScale, title: String, options: ExportOptions = ExportOptions()) throws -> Data {
         guard !pages.isEmpty, pages.count <= mode.maximumScans, mode != .card || pages.count == 2 else {
             throw ScanFailure.message("Додайте всі потрібні сторінки.")
         }
@@ -11,6 +11,7 @@ enum PDFService {
         format.documentInfo = [kCGPDFContextTitle as String: title, kCGPDFContextCreator as String: "Arkush"]
         let renderer = UIGraphicsPDFRenderer(bounds: bounds, format: format)
         var unreadable = false
+        var processingError: Error?
         let data = renderer.pdfData { context in
             let groups = PaperLayout.scanGroups(count: pages.count, mode: mode)
             let frames = mode == .card ? PaperLayout.cardFrames(arrangement: arrangement, scale: scale)
@@ -19,12 +20,24 @@ enum PDFService {
                 context.beginPage(); UIColor.white.setFill(); context.fill(bounds)
                 for (index, frame) in zip(group, frames) {
                     autoreleasepool {
-                        guard let image = pages[index].image() else { unreadable = true; return }
-                        image.draw(in: PaperLayout.fit(image.size, inside: frame))
+                        guard let source = pages[index].image(limit: options.quality.maximumPixels) else { unreadable = true; return }
+                        let marked = ImageProcessing.privacy(source, boxes: [], watermark: options.watermark)
+                        guard let bytes = marked.jpegData(compressionQuality: options.quality.jpegQuality), let image = UIImage(data: bytes) else { unreadable = true; return }
+                        let destination = mode == .document && pages[index].fillsA4 ? bounds : frame
+                        let imageRect = PaperLayout.fit(image.size, inside: destination)
+                        image.draw(in: imageRect)
+                        if options.searchable {
+                            do {
+                                // Recognize ONLY the flattened, masked image, never the stored original or an old OCR cache.
+                                let spans = try OCRService.recognize(image)
+                                OCRService.drawInvisible(spans, imageRect: imageRect, context: context.cgContext)
+                            } catch { processingError = error }
+                        }
                     }
                 }
             }
         }
+        if let processingError { throw processingError }
         guard !unreadable, let document = PDFDocument(data: data), document.pageCount == mode.outputPages(for: pages.count) else {
             throw ScanFailure.message("Не вдалося сформувати PDF. Спробуйте перезняти сторінку.")
         }
@@ -40,7 +53,7 @@ enum PDFService {
             guard let page = pdf.page(at: index) else { throw ScanFailure.message("Не вдалося прочитати сторінку PDF.") }
             let rect = page.bounds(for: .cropBox)
             guard rect.width.isFinite, rect.height.isFinite, rect.width > 0, rect.height > 0 else { throw ScanFailure.message("Некоректний розмір сторінки.") }
-            let factor = 2200 / max(rect.width, rect.height)
+            let factor = 3400 / max(rect.width, rect.height)
             return page.thumbnail(of: CGSize(width: rect.width * factor, height: rect.height * factor), for: .cropBox)
         }
     }
@@ -50,17 +63,18 @@ enum PDFService {
 final class ScanLibrary: ObservableObject {
     @Published private(set) var scans: [SavedScan] = []
     @Published var error: String?
+    @Published private(set) var profiles: [ToneProfile] = []
     private(set) var folder: URL
-    private var ready = true
-    init(snapshot: Bool = false) {
+    private(set) var ready = true
+    init(snapshot: Bool = false, testFolder: URL? = nil) {
         let base = snapshot ? FileManager.default.temporaryDirectory : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        folder = base.appendingPathComponent(snapshot ? "Arkush-preview-" + UUID().uuidString : "Arkush-library", isDirectory: true)
+        folder = testFolder ?? base.appendingPathComponent(snapshot ? "Arkush-preview-" + UUID().uuidString : "Arkush-library", isDirectory: true)
         do {
-            if !snapshot {
+            if !snapshot && testFolder == nil {
                 let temporary = FileManager.default.temporaryDirectory
                 for item in (try? FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil)) ?? [] {
                     let name = item.lastPathComponent
-                    if let prefix = ["scan-", "export-"].first(where: { name.hasPrefix($0) }), UUID(uuidString: String(name.dropFirst(prefix.count))) != nil {
+                    if let prefix = ["scan-", "export-", "trash-"].first(where: { name.hasPrefix($0) }), UUID(uuidString: String(name.dropFirst(prefix.count))) != nil {
                         try? FileManager.default.removeItem(at: item)
                     }
                 }
@@ -70,6 +84,11 @@ final class ScanLibrary: ObservableObject {
             let index = folder.appendingPathComponent("index.json")
             if FileManager.default.fileExists(atPath: index.path) {
                 scans = try JSONDecoder().decode([SavedScan].self, from: Data(contentsOf: index)); try ScanLimits.validate(scans)
+            }
+            let presets = folder.appendingPathComponent("profiles.json")
+            if FileManager.default.fileExists(atPath: presets.path) {
+                profiles = (try? JSONDecoder().decode([ToneProfile].self, from: Data(contentsOf: presets))) ?? []
+                profiles = profiles.filter { !$0.title.isEmpty && $0.title.count <= 60 && $0.adjustments == $0.adjustments.normalized }
             }
         } catch { ready = false; self.error = "Не вдалося відкрити бібліотеку. Файли залишено без змін. \(error.localizedDescription)" }
     }
@@ -90,15 +109,38 @@ final class ScanLibrary: ObservableObject {
         next[index].title = name.trimmingCharacters(in: .whitespacesAndNewlines); try commit(next)
     }
     func delete(_ scan: SavedScan) throws {
-        let previous = scans
-        try commit(scans.filter { $0.id != scan.id })
-        do { if FileManager.default.fileExists(atPath: url(scan).path) { try FileManager.default.removeItem(at: url(scan)) } }
-        catch { try? commit(previous); throw error }
+        let manager = FileManager.default
+        let trash = manager.temporaryDirectory.appendingPathComponent("trash-" + UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: trash, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
+        let targets = [folder.appendingPathComponent(scan.id.uuidString + ".pdf"), folder.appendingPathComponent("projects/" + scan.id.uuidString)]
+        var moved: [(URL, URL)] = []
+        do {
+            for (index, original) in targets.enumerated() where manager.fileExists(atPath: original.path) {
+                let staged = trash.appendingPathComponent(String(index))
+                try manager.moveItem(at: original, to: staged); moved.append((original, staged))
+            }
+            try commit(scans.filter { $0.id != scan.id })
+        } catch {
+            for (original, staged) in moved.reversed() { try? manager.moveItem(at: staged, to: original) }
+            throw error
+        }
+        try? manager.removeItem(at: trash)
     }
-    private func commit(_ next: [SavedScan]) throws {
+    func commit(_ next: [SavedScan]) throws {
         guard ready else { throw ScanFailure.message("Бібліотека зараз недоступна.") }
         try ScanLimits.validate(next)
         let data = try JSONEncoder().encode(next)
         try data.write(to: folder.appendingPathComponent("index.json"), options: [.atomic, .completeFileProtection]); scans = next
+    }
+    func saveProfile(_ profile: ToneProfile) throws {
+        let name = profile.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 60, profiles.count < 30 else { throw ScanFailure.message("Назва профілю: 1–60 символів. Можна зберегти до 30 профілів.") }
+        var value = profile; value.title = name; value.adjustments = value.adjustments.normalized
+        let next = profiles + [value]
+        try JSONEncoder().encode(next).write(to: folder.appendingPathComponent("profiles.json"), options: [.atomic, .completeFileProtection]); profiles = next
+    }
+    func deleteProfile(_ id: UUID) throws {
+        let next = profiles.filter { $0.id != id }
+        try JSONEncoder().encode(next).write(to: folder.appendingPathComponent("profiles.json"), options: [.atomic, .completeFileProtection]); profiles = next
     }
 }

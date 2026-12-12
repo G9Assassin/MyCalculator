@@ -38,7 +38,7 @@ struct PageThumbnail: View {
         Group {
             if let image { Image(uiImage: image).resizable().scaledToFit() }
             else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-        }.task(id: "\(page.id)-\(page.turns)-\(page.filter.rawValue)-\(page.adjustments.hashValue)-\(page.url.lastPathComponent)-\(showOriginal)") {
+        }.task(id: "\(page.id)-\(page.fingerprint)-\(showOriginal)") {
             do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
             let result = await Task.detached(priority: .userInitiated) { page.image(limit: 900, applyFilter: !showOriginal) }.value
             guard !Task.isCancelled else { return }

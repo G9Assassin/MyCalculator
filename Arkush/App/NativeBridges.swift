@@ -28,11 +28,25 @@ struct DocumentCamera: UIViewControllerRepresentable {
 }
 struct PDFPreview: UIViewRepresentable {
     let url: URL
+    var query = ""
+    final class Coordinator { var lastQuery = "" }
+    func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView(); view.autoScales = true; view.displayMode = .singlePageContinuous
         view.backgroundColor = UIColor(white: 0.92, alpha: 1); view.document = PDFDocument(url: url); return view
     }
-    func updateUIView(_ view: PDFView, context: Context) { if view.document?.documentURL != url { view.document = PDFDocument(url: url) } }
+    func updateUIView(_ view: PDFView, context: Context) {
+        let changed = view.document?.documentURL != url
+        if changed { view.document = PDFDocument(url: url) }
+        if changed || context.coordinator.lastQuery != query {
+            context.coordinator.lastQuery = query
+            let matches = query.isEmpty ? [] : (view.document?.findString(query, withOptions: [.caseInsensitive, .diacriticInsensitive]) ?? [])
+            for match in matches { match.color = UIColor.systemYellow.withAlphaComponent(0.4) }
+            view.highlightedSelections = matches
+            if let first = matches.first { view.setCurrentSelection(first, animate: false); view.go(to: first) }
+            else { view.clearSelection() }
+        }
+    }
 }
 struct PDFShare: UIViewControllerRepresentable {
     let url: URL

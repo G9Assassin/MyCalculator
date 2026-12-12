@@ -3,6 +3,40 @@ import CoreGraphics
 @testable import ScanCore
 
 final class ScanCoreTests: XCTestCase {
+    func testMaskDragClampsAndRejectsTinySelections() {
+        let box = UnitBox.drag(from: CGPoint(x: -10,y: 25),to: CGPoint(x: 150,y: 75),size: CGSize(width: 100,height: 100))
+        XCTAssertEqual(box, UnitBox(x: 0,y: 0.25,width: 1,height: 0.5))
+        XCTAssertNil(UnitBox.drag(from: .zero,to: .zero,size: CGSize(width: 100,height: 100)))
+        XCTAssertFalse(UnitBox(x: .nan,y: 0,width: 1,height: 1).isValid)
+    }
+    func testMaskRotationKeepsEdgeSelectionsValid() {
+        let original = UnitBox(x: 0.2,y: 0.2,width: 0.8,height: 0.8)
+        var box = original
+        for _ in 0..<4 { box = box.rotatedClockwise; XCTAssertTrue(box.isValid) }
+        XCTAssertEqual(box.x,original.x,accuracy: 1e-12)
+        XCTAssertEqual(box.y,original.y,accuracy: 1e-12)
+        XCTAssertEqual(box.width,original.width,accuracy: 1e-12)
+        let right = UnitBox(x: 0.1,y: 0.2,width: 0.3,height: 0.4).rotatedClockwise
+        XCTAssertEqual(right.x,0.4,accuracy: 1e-12); XCTAssertEqual(right.y,0.1,accuracy: 1e-12)
+        XCTAssertEqual(right.width,0.4,accuracy: 1e-12); XCTAssertEqual(right.height,0.3,accuracy: 1e-12)
+    }
+    func testLegacyIndexWithoutRevisionRemainsReadable() throws {
+        let json = "[{\"id\":\"00000000-0000-0000-0000-000000000001\",\"title\":\"Legacy sample\",\"createdAt\":0,\"pages\":1,\"mode\":\"document\",\"bytes\":100}]"
+        let scans = try JSONDecoder().decode([SavedScan].self,from: Data(json.utf8))
+        try ScanLimits.validate(scans)
+        XCTAssertNil(scans[0].revision)
+        XCTAssertEqual(scans[0].fileName,"00000000-0000-0000-0000-000000000001.pdf")
+    }
+    func testProjectRejectsUnsafeMasksAndDuplicateScans() throws {
+        let record = PageRecord(id: UUID(),contentID: UUID(),turns: 0,filter: .original,adjustments: .identity,redactions: [],fillsA4: false,ocr: nil)
+        var project = StoredProject(mode: .document,arrangement: .vertical,scale: .actual,options: ExportOptions(),pages: [record])
+        try project.validate()
+        let decoded = try JSONDecoder().decode(StoredProject.self,from: JSONEncoder().encode(project))
+        try decoded.validate()
+        project.pages.append(record); XCTAssertThrowsError(try project.validate())
+        project.pages = [record]; project.pages[0].redactions = [UnitBox(x: -1,y: 0,width: 1,height: 1)]
+        XCTAssertThrowsError(try project.validate())
+    }
     func testBookletPairsPreserveEveryScanAndHandleOddCounts() {
         XCTAssertEqual(PaperLayout.scanGroups(count: 5, mode: .booklet), [[0, 1], [2, 3], [4]])
         XCTAssertEqual(PaperLayout.scanGroups(count: 0, mode: .booklet), [])

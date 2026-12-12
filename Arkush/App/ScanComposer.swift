@@ -5,6 +5,7 @@ import AVFoundation
 import UniformTypeIdentifiers
 
 struct PageEditRequest: Identifiable { let id: UUID }
+enum ComposerTool: String, Identifiable { case batch, ocr, export; var id: String { rawValue } }
 
 struct ScanComposer: View {
     @EnvironmentObject private var library: ScanLibrary
@@ -12,6 +13,8 @@ struct ScanComposer: View {
     @ObservedObject var draft: ScanDraft
     let onSaved: (SavedScan) -> Void
     @State private var camera = false
+    @State private var systemCamera = false
+    @State private var tool: ComposerTool?
     @State private var photos = false
     @State private var pdfImport = false
     @State private var photoItems: [PhotosPickerItem] = []
@@ -32,6 +35,18 @@ struct ScanComposer: View {
             VStack(alignment: .leading, spacing: 23) {
                 TextField("Назва документа", text: $draft.title).font(.title2.weight(.semibold)).accessibilityIdentifier("scan-title")
                     .padding(17).background(.white, in: RoundedRectangle(cornerRadius: 18))
+                if draft.legacyImport {
+                    Label("Цей PDF створено старою версією. Редагуються готові сторінки A4; окремі початкові скани в ньому не зберігалися.", systemImage: "info.circle")
+                        .font(.caption).foregroundStyle(ScanTheme.muted).paperCard(15)
+                }
+                if draft.sharingCopy {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Окрема копія для надсилання", systemImage: "doc.on.doc").font(.subheadline.weight(.semibold))
+                        Text("Оригінал залишиться окремо. Відкрийте скан → «Закрити дані», а позначку копії додайте в параметрах PDF.").font(.caption).foregroundStyle(ScanTheme.muted)
+                        Button("Позначка та якість копії") { tool = .export }.font(.caption)
+                    }.paperCard(16)
+                }
+                if let profile = draft.incomingProfile { Label("Нові скани: \(profile.title)", systemImage: "slider.horizontal.3").font(.caption).foregroundStyle(ScanTheme.blue) }
                 if draft.mode == .card { cardContents }
                 else if draft.mode == .booklet { bookletContents }
                 else { documentContents }
@@ -39,11 +54,19 @@ struct ScanComposer: View {
         }.scanPage().navigationTitle(draft.mode.title).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Закрити") { if draft.pages.isEmpty { dismiss() } else { discard = true } }.disabled(busy) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Пакетна обробка й профілі", systemImage: "slider.horizontal.3") { tool = .batch }
+                        Button("Розпізнати текст", systemImage: "text.viewfinder") { tool = .ocr }.disabled(draft.pages.isEmpty)
+                        Button("Якість і параметри PDF", systemImage: "doc.badge.gearshape") { tool = .export }
+                        if draft.editingScanID != nil { Button("Зберегти окрему копію", systemImage: "doc.on.doc") { save(asCopy: true) }.disabled(!canSave) }
+                    } label: { Image(systemName: "ellipsis.circle") }.accessibilityIdentifier("composer-tools")
+                }
                 if draft.mode != .card { ToolbarItem(placement: .topBarTrailing) { addMenu(index: nil, title: "Додати", identifier: "add-pages") } }
             }
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
-                    ScanButton(title: busy ? "Обробка…" : "Створити PDF", icon: "doc.badge.plus", disabled: !canSave || busy) { save() }
+                    ScanButton(title: busy ? "Обробка…" : (draft.editingScanID == nil ? "Створити PDF" : "Зберегти зміни"), icon: "doc.badge.plus", disabled: !canSave || busy) { save() }
                         .accessibilityIdentifier("save-pdf")
                     Text(summary).font(.caption2).foregroundStyle(ScanTheme.muted).accessibilityIdentifier("composer-summary")
                 }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 7).background(ScanTheme.background.opacity(0.98))
@@ -52,6 +75,7 @@ struct ScanComposer: View {
             .disabled(busy)
             .overlay { if busy { ProgressView("Обробка документа…").padding(25).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20)) } }
             .fullScreenCover(isPresented: $camera) {
+              if systemCamera {
                 DocumentCamera(maximum: available) { result in
                     camera = false
                     switch result {
@@ -60,12 +84,27 @@ struct ScanComposer: View {
                     case .failure(let failure): error = failure.localizedDescription
                     }
                 }.ignoresSafeArea()
+              } else {
+                CaptureCameraView(maximum: available, singleReplacement: replacementIndex != nil || draft.mode == .card) { image in
+                    try draft.add([image], replacing: replacementIndex)
+                }
+              }
             }
             .photosPicker(isPresented: $photos, selection: $photoItems, maxSelectionCount: available, matching: .images)
             .onChange(of: photoItems) { _, items in if !items.isEmpty { loadPhotos(items) } }
             .fileImporter(isPresented: $pdfImport, allowedContentTypes: [.pdf]) { result in importPDF(result) }
             .sheet(item: $editing) { request in NavigationStack { PageEditor(draft: draft, pageID: request.id) } }
-            .task { if draft.previewEditor, let page = draft.pages.first { draft.previewEditor = false; editing = PageEditRequest(id: page.id) } }
+            .sheet(item: $tool) { item in NavigationStack {
+                switch item {
+                case .batch: BatchProfilesView(draft: draft)
+                case .ocr: OCRTextView(draft: draft)
+                case .export: ExportOptionsView(draft: draft)
+                }
+            } }
+            .task {
+                if let requested = draft.previewTool { draft.previewTool = nil; tool = requested }
+                else if draft.previewEditor, let page = draft.pages.first { draft.previewEditor = false; editing = PageEditRequest(id: page.id) }
+            }
             .alert("Потрібна увага", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("Зрозуміло", role: .cancel) {} } message: { Text(error ?? "") }
             .confirmationDialog("Скасувати незбережений скан?", isPresented: $discard, titleVisibility: .visible) {
                 Button("Скасувати скан", role: .destructive) { dismiss() }
@@ -141,7 +180,10 @@ struct ScanComposer: View {
                     }
                     Spacer()
                     Menu {
-                        Button("Повернути", systemImage: "rotate.right") { draft.pages[index].turns += 1 }
+                        Button("Повернути", systemImage: "rotate.right") { draft.rotate(at: index) }
+                        Button("Перезняти сторінку", systemImage: "camera") { openCamera(index: index) }.disabled(!page.redactions.isEmpty)
+                        Button("Замінити з Фото", systemImage: "photo") { targetIndex = index; photoItems = []; photos = true }.disabled(!page.redactions.isEmpty)
+                        if !page.redactions.isEmpty { Text("Перед заміною скиньте закриті ділянки.") }
                         Button("Вище", systemImage: "arrow.up") { draft.pages.swapAt(index, index - 1) }.disabled(index == 0)
                         Button("Нижче", systemImage: "arrow.down") { draft.pages.swapAt(index, index + 1) }.disabled(index == draft.pages.count - 1)
                         Button("Видалити сторінку", systemImage: "trash", role: .destructive) { draft.pages.remove(at: index) }
@@ -198,8 +240,9 @@ struct ScanComposer: View {
                 Text("Скан №\(index + 1)").font(.subheadline.weight(.medium))
                 Spacer(minLength: 4)
                 Menu {
-                    Button("Перезняти", systemImage: "camera") { openCamera(index: index) }
-                    Button("Замінити з Фото", systemImage: "photo") { targetIndex = index; photoItems = []; photos = true }
+                    Button("Перезняти", systemImage: "camera") { openCamera(index: index) }.disabled(!draft.pages[index].redactions.isEmpty)
+                    Button("Замінити з Фото", systemImage: "photo") { targetIndex = index; photoItems = []; photos = true }.disabled(!draft.pages[index].redactions.isEmpty)
+                    if !draft.pages[index].redactions.isEmpty { Text("Перед заміною скиньте закриті ділянки.") }
                     Button("Вище", systemImage: "arrow.up") { draft.pages.swapAt(index, index - 1) }.disabled(index == 0)
                     Button("Нижче", systemImage: "arrow.down") { draft.pages.swapAt(index, index + 1) }.disabled(index + 1 == draft.pages.count)
                     Button("Видалити", systemImage: "trash", role: .destructive) { draft.pages.remove(at: index) }
@@ -216,6 +259,7 @@ struct ScanComposer: View {
     private func addMenu(index: Int?, title: String, identifier: String) -> some View {
         Menu {
             Button("Сканувати камерою", systemImage: "camera") { openCamera(index: index) }
+            Button("Системний сканер", systemImage: "doc.viewfinder") { openCamera(index: index, useSystem: true) }
             Button("Обрати з Фото", systemImage: "photo") { targetIndex = index; photoItems = []; photos = true }
             if draft.mode != .card { Button("Додати PDF як скановані сторінки", systemImage: "doc") { pdfImport = true } }
             if ProcessInfo.processInfo.arguments.contains("--uitest") {
@@ -232,9 +276,11 @@ struct ScanComposer: View {
         } label: { Label(title, systemImage: "plus").font(.subheadline.weight(.medium)) }
             .accessibilityIdentifier(identifier).disabled(busy || (index == nil && draft.pages.count >= draft.mode.maximumScans))
     }
-    private func openCamera(index: Int?) {
+    private func openCamera(index: Int?, useSystem: Bool = false) {
         targetIndex = index
-        guard VNDocumentCameraViewController.isSupported else { error = "Камера сканера недоступна на цьому пристрої. Можна додати зображення з Фото або PDF із Файлів."; return }
+        systemCamera = useSystem
+        if !useSystem && (ProcessInfo.processInfo.arguments.contains("--uitest") || ProcessInfo.processInfo.arguments.contains("--snapshot")) { camera = true; return }
+        if useSystem && !VNDocumentCameraViewController.isSupported { error = "Системний сканер недоступний. Оберіть камеру або Фото."; return }
         Task {
             let status = AVCaptureDevice.authorizationStatus(for: .video)
             let allowed: Bool
@@ -274,16 +320,13 @@ struct ScanComposer: View {
             } catch { self.error = error.localizedDescription }
         }
     }
-    private func save() {
+    private func save(asCopy: Bool = false) {
         busy = true
-        let pages = draft.pages, mode = draft.mode, arrangement = draft.arrangement, scale = draft.scale, title = draft.title
         Task {
             defer { busy = false }
             do {
-                let data = try await Task.detached(priority: .userInitiated) {
-                    try PDFService.create(pages: pages, mode: mode, arrangement: arrangement, scale: scale, title: title)
-                }.value
-                let scan = try library.save(data: data, title: title, mode: mode); onSaved(scan)
+                let data = try await draft.renderPDF()
+                let scan = try library.save(draft: draft, data: data, asCopy: asCopy); onSaved(scan)
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -297,6 +340,7 @@ struct PageEditor: View {
     @State private var crop: CropRequest?
     @State private var error: String?
     @State private var showOriginal = false
+    @State private var pageTool: PageEditorTool?
     private var index: Int? { draft.pages.firstIndex { $0.id == pageID } }
     var body: some View {
         ScrollView {
@@ -326,18 +370,37 @@ struct PageEditor: View {
                     ToneSlider(title: "Освітлення тіней", value: toneBinding(\.shadows), range: 0...1, unit: .percent, identifier: "tone-shadows")
                 }.paperCard(17).disabled(showOriginal)
                 HStack(spacing: 25) {
-                    Button { draft.pages[index].turns += 1 } label: { Label("Повернути", systemImage: "rotate.right") }
-                    Button { if let image = draft.pages[index].image(limit: 2600, applyFilter: false) { crop = CropRequest(image: image) } } label: { Label("Обрізати", systemImage: "crop") }
+                    Button { draft.rotate(at: index) } label: { Label("Повернути", systemImage: "rotate.right") }
+                    Button { if let image = draft.pages[index].unmaskedImage(limit: 4000, applyFilter: false) { crop = CropRequest(image: image) } } label: { Label("Обрізати", systemImage: "crop") }.disabled(!draft.pages[index].redactions.isEmpty)
                 }.font(.subheadline).padding(.vertical, 15)
+                Button { pageTool = .privacy } label: { Label("Закрити конфіденційні дані", systemImage: "rectangle.fill") }.font(.subheadline).accessibilityIdentifier("mask-data")
+                if !draft.pages[index].redactions.isEmpty { Text("Перед зміною обрізання скиньте закриті ділянки та закрийте дані знову після обрізання.").font(.caption).foregroundStyle(ScanTheme.muted) }
                 Text("Корекція змінює лише цей скан. У PDF буде та сама обробка, що й у перегляді. Повністю вибілені деталі краще перезняти без відблиску.")
                     .font(.caption).foregroundStyle(ScanTheme.muted).lineSpacing(3)
             }
           }.padding(20)
         }.scanPage().navigationTitle("Налаштування скану").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Button("Розпізнати текст", systemImage: "text.viewfinder") { pageTool = .ocr }
+                        Button("Обробка для всіх і профілі", systemImage: "slider.horizontal.3") { pageTool = .batch }
+                        Button("Закрити дані", systemImage: "rectangle.fill") { pageTool = .privacy }
+                    } label: { Image(systemName: "ellipsis.circle") }.accessibilityIdentifier("page-tools")
+                }
+            }
             .sheet(item: $crop) { request in NavigationStack { CropEditor(image: request.image) { result in
                 if let index { do { try draft.setCropped(result, at: index) } catch { self.error = error.localizedDescription } }
             } } }
+            .sheet(item: $pageTool) { item in NavigationStack {
+                switch item {
+                case .privacy: PrivacyMaskView(draft: draft, pageID: pageID)
+                case .ocr: OCRTextView(draft: draft, pageIDs: [pageID])
+                case .batch: BatchProfilesView(draft: draft, selectedIndex: index ?? 0)
+                }
+            } }
+            .task { if let requested = draft.previewPageTool { draft.previewPageTool = nil; pageTool = requested } }
             .alert("Не вдалося зберегти", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) { Button("Зрозуміло", role: .cancel) {} } message: { Text(error ?? "") }
     }
     private func toneBinding(_ keyPath: WritableKeyPath<ToneAdjustments, Double>) -> Binding<Double> {
@@ -345,6 +408,7 @@ struct PageEditor: View {
                 set: { value in if let index { draft.pages[index].adjustments[keyPath: keyPath] = value } })
     }
 }
+enum PageEditorTool: String, Identifiable { case privacy, ocr, batch; var id: String { rawValue } }
 
 struct ToneSlider: View {
     enum Unit { case ev, percent, signedPercent }

@@ -23,9 +23,22 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: UIInterfaceOrientationPortrait
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "1.1"
-        CURRENT_PROJECT_VERSION: "2"
+        MARKETING_VERSION: "1.2"
+        CURRENT_PROJECT_VERSION: "3"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  ArkushLogicTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [LogicTests]
+    dependencies:
+      - target: Arkush
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.personal.arkush.logictests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Arkush.app/Arkush"
+        BUNDLE_LOADER: "$(TEST_HOST)"
   ArkushUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -43,4 +56,4 @@ schemes:
       targets:
         Arkush: all
     test:
-      targets: [ArkushUITests]
+      targets: [ArkushLogicTests, ArkushUITests]

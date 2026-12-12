@@ -59,7 +59,7 @@ enum ScanMode: String, Identifiable, Codable {
     func outputPages(for scans: Int) -> Int { PaperLayout.scanGroups(count: scans, mode: self).count }
 }
 
-struct ToneAdjustments: Equatable, Hashable {
+struct ToneAdjustments: Codable, Equatable, Hashable {
     var exposure = 0.0
     var brightness = 0.0
     var contrast = 1.0
@@ -85,7 +85,11 @@ struct SavedScan: Codable, Identifiable, Hashable {
     var pages: Int
     var mode: ScanMode
     var bytes: Int
-    var fileName: String { id.uuidString + ".pdf" }
+    var revision: UUID? = nil
+    var fileName: String {
+        if let revision { return "projects/\(id.uuidString)/\(revision.uuidString)/document.pdf" }
+        return id.uuidString + ".pdf"
+    }
 }
 enum ScanFailure: LocalizedError {
     case message(String)

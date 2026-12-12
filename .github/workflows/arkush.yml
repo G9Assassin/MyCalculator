@@ -1,7 +1,7 @@
 name: Build Arkush Scanner IPA
 on:
   push:
-    branches: [main, codex/arkush-scanner, codex/arkush-scanner-fast]
+    branches: [main, codex/arkush-scanner, codex/arkush-scanner-fast, codex/arkush-1-2]
     paths: ['Arkush/**', '.github/workflows/arkush.yml']
   workflow_dispatch:
 permissions:
@@ -69,10 +69,11 @@ jobs:
           path: |
             Arkush/screenshots/*.png
             Arkush/validation-pdfs/*.pdf
+            Arkush/validation-pdfs/*.json
             Arkush/validation-images/*.png
           if-no-files-found: error
           retention-days: 30
-      - name: Run interface tests
+      - name: Run document engine and interface tests
         run: |
           set -o pipefail
           xcodebuild test -project Arkush.xcodeproj -scheme Arkush -configuration Debug -destination 'id=${{ steps.simulator.outputs.id }}' -derivedDataPath build-simulator -resultBundlePath ui-results.xcresult -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO | tee ui-tests.log
