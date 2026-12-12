@@ -35,6 +35,9 @@ extension DemoScans {
         try FileManager.default.createDirectory(at: directory,withIntermediateDirectories: true)
         let draft = ScanDraft(mode: .document); defer { draft.cleanup() }
         try draft.add([shadowChart()])
+        #if DEBUG
+        for (name,image) in ImageProcessing.paperDebugImages(shadowChart()) { try image.pngData()?.write(to: directory.appendingPathComponent("paper-debug-\(name).png")) }
+        #endif
         for (name,filter) in [("original",ScanFilter.original),("clean",.cleanColor),("bw",.cleanGray)] {
             draft.pages[0].filter = filter
             let image = draft.pages[0].image(limit: 1400)

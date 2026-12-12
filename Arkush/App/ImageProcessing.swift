@@ -105,26 +105,61 @@ enum ImageProcessing {
         guard let cg = context.createCGImage(output, from: extent) else { return rotated }
         return UIImage(cgImage: cg)
     }
-    private static func cleanPaper(_ input: CIImage, strength: Double) -> CIImage {
+    private static func cleanPaper(_ input: CIImage, strength: Double, inspect: ((String,CIImage) -> Void)? = nil) -> CIImage {
         let extent = input.extent, short = min(extent.width,extent.height)
         let window = min(81,max(5,Int((short * 0.025).rounded()) | 1))
-        // Neutralize the global paper tint, then estimate a SINGLE illumination field.
-        // A per-channel local field creates colored halos around blue ink/stamps.
+        // Estimate white from the brightest paper pixels, not independent channel maxima:
+        // saturated blue ink can be brighter than paper in just the blue channel.
         let limits: [String: Any] = ["inputMinComponents": CIVector(x: 0.06,y: 0.06,z: 0.06,w: 1),"inputMaxComponents": CIVector(x: 1,y: 1,z: 1,w: 1)]
-        let white = input.applyingFilter("CIAreaMaximum",parameters: [kCIInputExtentKey: CIVector(cgRect: extent)])
-            .applyingFilter("CIColorClamp",parameters: limits).clampedToExtent()
+        let white = paperWhite(input)
         let balanced = white.applyingFilter("CIDivideBlendMode",parameters: [kCIInputBackgroundImageKey: input]).cropped(to: extent)
+        inspect?("balanced",balanced)
         // Never blur the original text. Clamp the denominator so black areas cannot produce NaN.
-        let background = balanced.applyingFilter("CIMaximumComponent").clampedToExtent()
+        let luminance = CIVector(x: 0.2126,y: 0.7152,z: 0.0722,w: 0)
+        let background = balanced.applyingFilter("CIColorMatrix",parameters: ["inputRVector": luminance,"inputGVector": luminance,"inputBVector": luminance,"inputAVector": CIVector(x: 0,y: 0,z: 0,w: 1)]).clampedToExtent()
             .applyingFilter("CIMorphologyRectangleMaximum",parameters: ["inputWidth": window,"inputHeight": window])
             .applyingFilter("CIGaussianBlur",parameters: [kCIInputRadiusKey: max(2,short * 0.006)])
             .applyingFilter("CIColorClamp",parameters: limits)
             .cropped(to: extent)
+        inspect?("illumination",background)
         let corrected = background.applyingFilter("CIDivideBlendMode",parameters: [kCIInputBackgroundImageKey: balanced])
             .applyingFilter("CIColorControls",parameters: [kCIInputContrastKey: 1.03,kCIInputBrightnessKey: 0.01,kCIInputSaturationKey: 1])
             .applyingFilter("CIColorClamp",parameters: ["inputMinComponents": CIVector(x: 0,y: 0,z: 0,w: 0),"inputMaxComponents": CIVector(x: 1,y: 1,z: 1,w: 1)])
         return input.applyingFilter("CIDissolveTransition",parameters: [kCIInputTargetImageKey: corrected,kCIInputTimeKey: strength]).cropped(to: extent)
     }
+    private static func paperWhite(_ input: CIImage) -> CIImage {
+        let size = 32, extent = input.extent
+        let space = CGColorSpace(name: CGColorSpace.extendedLinearSRGB)!
+        let scaled = input.transformed(by: CGAffineTransform(translationX: -extent.minX,y: -extent.minY))
+            .transformed(by: CGAffineTransform(scaleX: CGFloat(size) / extent.width,y: CGFloat(size) / extent.height))
+        var pixels = [Float](repeating: 0,count: size * size * 4)
+        pixels.withUnsafeMutableBytes { buffer in
+            context.render(scaled,toBitmap: buffer.baseAddress!,rowBytes: size * 4 * MemoryLayout<Float>.size,bounds: CGRect(x: 0,y: 0,width: size,height: size),format: .RGBAf,colorSpace: space)
+        }
+        var samples: [(luma: Float,r: Float,g: Float,b: Float)] = []
+        for i in stride(from: 0,to: pixels.count,by: 4) {
+            let r = pixels[i], g = pixels[i + 1], b = pixels[i + 2]
+            if r.isFinite && g.isFinite && b.isFinite { samples.append((r * 0.2126 + g * 0.7152 + b * 0.0722,r,g,b)) }
+        }
+        samples.sort { $0.luma > $1.luma }
+        guard !samples.isEmpty else { return CIImage(color: CIColor(red: 1,green: 1,blue: 1)) }
+        let count = max(1,samples.count / 20)
+        var r: Float = 0, g: Float = 0, b: Float = 0
+        for sample in samples.prefix(count) { r += sample.r; g += sample.g; b += sample.b }
+        func component(_ total: Float) -> CGFloat { CGFloat(min(1,max(0.06,total / Float(count)))) }
+        let color = CGColor(colorSpace: space,components: [component(r),component(g),component(b),1])!
+        return CIImage(color: CIColor(cgColor: color))
+    }
+    #if DEBUG
+    static func paperDebugImages(_ image: UIImage) -> [(String,UIImage)] {
+        guard let input = CIImage(image: image) else { return [] }
+        var result: [(String,UIImage)] = []
+        _ = cleanPaper(input,strength: 0.95) { name,stage in
+            if let cg = context.createCGImage(stage,from: input.extent) { result.append((name,UIImage(cgImage: cg))) }
+        }
+        return result
+    }
+    #endif
     // Points use the image's top-left coordinate system, normalized to 0...1.
     static func crop(_ image: UIImage, corners: [CGPoint]) throws -> UIImage {
         guard corners.count == 4, let input = CIImage(image: image), let filter = CIFilter(name: "CIPerspectiveCorrection") else {
